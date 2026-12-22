@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self';"
+  />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="description" content="Clean Gemini — A strictly text-only, kid-safe AI learning assistant with zero images and parental controls." />
+  <title>Clean Gemini — Kid-Safe Text-Only AI</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <div class="brand-emblem" aria-hidden="true">CG</div>
+        <div class="brand-text">
+          <h1 class="brand-title">Clean Gemini</h1>
+          <div class="status-pills">
+            <span class="pill pill-safe" id="safetyBadge">Text-Only · Zero Images</span>
+            <span class="pill pill-mode" id="ageModeBadge">Strict Kid Mode</span>
+            <span class="pill pill-limit hidden" id="limitBadge"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="newChatBtn">New Chat</button>
+        <button type="button" class="btn btn-parent" id="parentLockBtn">Parent Controls</button>
+      </div>
+    </header>
+
+    <!-- Setup / Quiet Hours Notice Banner -->
+    <div class="notice-banner hidden" id="noticeBanner" role="status" aria-live="polite"></div>
+
+    <!-- Main Chat Area -->
+    <main class="chat-main" id="chatMain">
+      <!-- Empty Welcome View -->
+      <section class="welcome-panel" id="welcomePanel">
+        <div class="welcome-badge">100% TEXT-ONLY · NO IMAGES · NO LINKS</div>
+        <h2 class="welcome-heading">Hi there! What would you like to learn today?</h2>
+        <p class="welcome-subtitle">
+          Ask about science, animals, space, math, reading, coding, or let's write a fun story together.
+          All images, videos, and unsafe topics are completely blocked here.
+        </p>
+
+        <div class="starter-grid" id="starterGrid">
+          <button type="button" class="starter-chip" data-prompt="Why is the sky blue? Explain it simply!">
+            Why is the sky blue?
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Help me practice 7 times tables step by step with a fun quiz.">
+            Practice multiplication quiz
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Tell me a short, funny, kid-friendly story about a brave penguin who wants to fly.">
+            Story about a brave penguin
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Give me 5 amazing fun facts about outer space!">
+            5 fun facts about space
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Give me 3 fun kid-friendly riddles and wait for my guesses!">
+            Play a riddle game
+          </button>
+          <button type="button" class="starter-chip" data-prompt="How do volcanoes erupt? Explain it like I'm in elementary school.">
+            How do volcanoes work?
+          </button>
+        </div>
+      </section>
+
+      <!-- Messages List -->
+      <section class="messages-list hidden" id="messagesList" aria-live="polite"></section>
+    </main>
+
+    <!-- Text-Only Composer -->
+    <footer class="composer-bar">
+      <div class="toast hidden" id="toast" role="alert"></div>
+      <form class="composer-form" id="chatForm" autocomplete="off">
+        <label class="sr-only" for="promptInput">Ask Clean Gemini a question</label>
+        <textarea
+          id="promptInput"
+          class="prompt-input"
+          rows="1"
+          maxlength="1200"
+          placeholder="Ask a question, get homework help, or start a story..."
+        ></textarea>
+        <button type="submit" class="btn btn-primary send-btn" id="sendBtn">Send</button>
+      </form>
+      <div class="composer-meta">
+        <span>Text-only mode active · Images, uploads, and links are disabled</span>
+        <span id="charCount">0 / 1200</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Parent Controls Modal (PIN-Locked) -->
+  <div class="modal-backdrop hidden" id="parentModal" role="dialog" aria-modal="true" aria-labelledby="parentModalTitle">
+    <div class="modal-card">
+      <header class="modal-header">
+        <div>
+          <h2 id="parentModalTitle" class="modal-title">Parent Controls</h2>
+          <p class="modal-subtitle" id="parentModalSubtitle">Enter your Parent PIN to manage safety rules and view chat logs.</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="closeParentModalBtn">Close</button>
+      </header>
+
+      <!-- View 1: PIN Login -->
+      <div class="modal-body" id="parentLoginView">
+        <div class="info-box hidden" id="pinSetupNotice"></div>
+        <form id="parentPinForm" class="pin-form" autocomplete="off">
+          <label for="parentPinInput" class="field-label">Parent PIN</label>
+          <input
+            type="password"
+            id="parentPinInput"
+            class="text-input pin-input"
+            inputmode="numeric"
+            placeholder="Enter Parent PIN"
+            maxlength="32"
+            required
+          />
+          <div class="error-text hidden" id="pinError"></div>
+          <button type="submit" class="btn btn-primary" id="unlockParentBtn">Unlock Parent Dashboard</button>
+        </form>
+      </div>
+
+      <!-- View 2: Authenticated Parent Dashboard -->
+      <div class="modal-body hidden" id="parentDashboardView">
+        <div class="parent-tabs" role="tablist">
+          <button type="button" class="tab-btn active" id="tabSafetyBtn" data-tab="safety" role="tab" aria-selected="true">
+            Safety Rules
+          </button>
+          <button type="button" class="tab-btn" id="tabLimitsBtn" data-tab="limits" role="tab" aria-selected="false">
+            Limits &amp; Quiet Hours
+          </button>
+          <button type="button" class="tab-btn" id="tabLogsBtn" data-tab="logs" role="tab" aria-selected="false">
+            Chat Audit Log
+          </button>
+        </div>
+
+        <div class="storage-banner" id="storageModeBanner"></div>
+
+        <!-- Tab 1: Safety Rules -->
+        <section class="tab-panel" id="panelSafety">
+          <div class="form-group">
+            <label for="agePresetSelect" class="field-label">Child Age Level</label>
+            <select id="agePresetSelect" class="text-input">
+              <option value="strict_under_10">Young Kids (Under 10) — Strictest, simple G-rated tone</option>
+              <option value="tween_10_13">Tweens (10–13) — Age-appropriate educational, strict safety</option>
+            </select>
+          </div>
+
+          <div class="form-group toggle-row">
+            <div>
+              <div class="field-label">Homework Helper Mode</div>
+              <div class="field-hint">Guides kids step-by-step instead of just giving answers to copy.</div>
+            </div>
+            <input type="checkbox" id="homeworkHelperToggle" class="toggle-checkbox" />
+          </div>
+
+          <div class="form-group">
+            <div class="field-label">Topic Safety Blocks</div>
+            <div class="field-hint">Locked core protections (including all images &amp; adult topics) are always enforced server-side.</div>
+            <div class="category-list" id="categoryList"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="customWordInput" class="field-label">Custom Blocked Words or Topics</label>
+            <div class="field-hint">Add any specific shows, games, websites, or topics you want blocked on both input and output.</div>
+            <div class="inline-add-row">
+              <input type="text" id="customWordInput" class="text-input" placeholder="e.g., Roblox, Fortnite, YouTube..." maxlength="60" />
+              <button type="button" class="btn btn-secondary" id="addCustomWordBtn">Add</button>
+            </div>
+            <div class="chip-container" id="customWordsList"></div>
+          </div>
+        </section>
+
+        <!-- Tab 2: Limits & Quiet Hours -->
+        <section class="tab-panel hidden" id="panelLimits">
+          <div class="form-group">
+            <label for="dailyLimitInput" class="field-label">Daily Message Limit (0 = Unlimited)</label>
+            <div class="field-hint">Helps balance screen time. Resets automatically each morning.</div>
+            <input type="number" id="dailyLimitInput" class="text-input" min="0" max="200" step="5" />
+          </div>
+
+          <div class="form-group toggle-row">
+            <div>
+              <div class="field-label">Enable Quiet Hours (Bedtime Lock)</div>
+              <div class="field-hint">Pauses chat during bedtime hours using the device's local clock.</div>
+            </div>
+            <input type="checkbox" id="quietHoursToggle" class="toggle-checkbox" />
+          </div>
+
+          <div class="time-grid">
+            <div class="form-group">
+              <label for="quietStartInput" class="field-label">Quiet Hours Start</label>
+              <input type="time" id="quietStartInput" class="text-input" />
+            </div>
+            <div class="form-group">
+              <label for="quietEndInput" class="field-label">Quiet Hours End</label>
+              <input type="time" id="quietEndInput" class="text-input" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="deviceLabelInput" class="field-label">Device Name (for Audit Logs)</label>
+            <div class="field-hint">Optional label like "Living Room iPad" or "Emma's Chromebook".</div>
+            <input type="text" id="deviceLabelInput" class="text-input" placeholder="e.g., Kids Tablet" maxlength="50" />
+          </div>
+        </section>
+
+        <!-- Tab 3: Chat Audit Log -->
+        <section class="tab-panel hidden" id="panelLogs">
+          <div class="logs-toolbar">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="blockedOnlyFilter" />
+              <span>Show blocked attempts only</span>
+            </label>
+            <div class="logs-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="refreshLogsBtn">Refresh</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="exportLogsBtn">Export Text</button>
+              <button type="button" class="btn btn-danger btn-sm" id="clearLogsBtn">Clear Logs</button>
+            </div>
+          </div>
+          <div class="logs-list" id="auditLogsList"></div>
+        </section>
+
+        <footer class="dashboard-footer">
+          <div class="save-status" id="parentSaveStatus"></div>
+          <div class="dashboard-footer-actions">
+            <button type="button" class="btn btn-secondary" id="lockParentBtn">Lock</button>
+            <button type="button" class="btn btn-primary" id="saveParentSettingsBtn">Save Settings</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

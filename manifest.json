@@ -1,0 +1,9 @@
+{
+  "name": "Clean Gemini",
+  "short_name": "Clean Gemini",
+  "description": "Strictly text-only, kid-safe Gemini AI learning assistant with zero images and parental controls.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f8f7",
+  "theme_color": "#0f766e"
+}

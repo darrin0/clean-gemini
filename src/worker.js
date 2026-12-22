@@ -1,0 +1,822 @@
+// ============================================================================
+// Clean Gemini — Cloudflare Worker Backend
+// Enforces zero-image CSP headers, server-side child safety, hidden Gemini API
+// key, Parent PIN verification (Web Crypto), signed settings, and optional D1
+// ============================================================================
+
+import {
+  ALLOWED_TEXT_MODELS,
+  DEFAULT_PARENT_SETTINGS,
+  GEMINI_SAFETY_SETTINGS,
+  SAFETY_CATEGORIES,
+  buildSystemInstruction,
+  evaluateInputSafety,
+  isWithinQuietHours,
+  sanitizeAndCheckOutput,
+  sanitizeParentSettings,
+} from "./safety.js";
+
+const MAX_CHAT_BODY_BYTES = 24576; // 24 KB max chat request
+const MAX_SETTINGS_BODY_BYTES = 16384; // 16 KB max settings request
+const MAX_PROMPT_CHARS = 1200;
+const MAX_HISTORY_TURNS = 10;
+const MAX_HISTORY_TURN_CHARS = 800;
+const PARENT_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+// Block ALL images, videos, audio, embeds, and external media at the HTTP header layer
+const STRICT_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'none'",
+  "media-src 'none'",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const BLOCKED_MEDIA_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|tiff?|heic|mp4|webm|mov|m4v|mp3|wav|ogg|pdf)$/i;
+
+const GEMINI_BLOCKED_FINISH_REASONS = new Set([
+  "SAFETY",
+  "RECITATION",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "IMAGE_SAFETY",
+]);
+
+function applySecurityHeaders(headers) {
+  headers.set("Content-Security-Policy", STRICT_CSP);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), display-capture=(), picture-in-picture=()"
+  );
+  return headers;
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
+  const headers = applySecurityHeaders(
+    new Headers({
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    })
+  );
+  return new Response(JSON.stringify(payload), { status, headers });
+}
+
+async function readBoundedJson(request, maxBytes) {
+  const contentLength = Number(request.headers.get("content-length") || "0");
+  if (contentLength > maxBytes) {
+    throw Object.assign(new Error("Request payload too large"), { status: 413 });
+  }
+  const buffer = await request.arrayBuffer();
+  if (buffer.byteLength > maxBytes) {
+    throw Object.assign(new Error("Request payload too large"), { status: 413 });
+  }
+  const text = new TextDecoder().decode(buffer);
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("Invalid JSON body"), { status: 400 });
+  }
+}
+
+// ============================================================================
+// Web Crypto Helpers (Constant-time PIN check + HMAC-SHA256 tokens)
+// ============================================================================
+
+function toBase64Url(bytes) {
+  let binary = "";
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) {
+    binary += String.fromCharCode(arr[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function fromBase64Url(str) {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function verifySecretConstantTime(provided, expected) {
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(String(provided || ""))),
+    crypto.subtle.digest("SHA-256", encoder.encode(String(expected || ""))),
+  ]);
+  return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
+}
+
+async function getSigningKey(env, purpose) {
+  const secretSeed = env.SESSION_SECRET || `${env.PARENT_PIN || ""}:${env.GEMINI_API_KEY || ""}`;
+  if (!secretSeed || secretSeed === ":") {
+    return null;
+  }
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.digest(
+    "SHA-256",
+    encoder.encode(`clean-gemini:${purpose}:${secretSeed}`)
+  );
+  return crypto.subtle.importKey(
+    "raw",
+    keyMaterial,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+async function signPayload(env, purpose, payloadObj) {
+  const key = await getSigningKey(env, purpose);
+  if (!key) return null;
+  const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(payloadObj)));
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
+  return `${payloadB64}.${toBase64Url(sig)}`;
+}
+
+async function verifySignedPayload(env, purpose, token) {
+  if (typeof token !== "string" || !token.includes(".")) return null;
+  const key = await getSigningKey(env, purpose);
+  if (!key) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  try {
+    const expectedSig = await crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(payloadB64)
+    );
+    const providedSig = fromBase64Url(sigB64);
+    const expectedBytes = new Uint8Array(expectedSig);
+    if (providedSig.byteLength !== expectedBytes.byteLength) return null;
+    const valid = crypto.subtle.timingSafeEqual(providedSig, expectedBytes);
+    if (!valid) return null;
+    const decoded = new TextDecoder().decode(fromBase64Url(payloadB64));
+    return JSON.parse(decoded);
+  } catch {
+    return null;
+  }
+}
+
+async function requireParentAuth(request, env) {
+  const authHeader = request.headers.get("Authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return { ok: false, response: jsonResponse({ error: "Parent authentication required" }, 401) };
+  }
+  const token = authHeader.slice(7).trim();
+  const session = await verifySignedPayload(env, "parent-session", token);
+  if (!session || typeof session.exp !== "number" || Date.now() > session.exp) {
+    return { ok: false, response: jsonResponse({ error: "Parent session expired" }, 401) };
+  }
+  return { ok: true, session };
+}
+
+// ============================================================================
+// Optional D1 Storage Helpers (works seamlessly with or without D1 bound)
+// ============================================================================
+
+async function ensureD1Tables(db) {
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS parent_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        settings_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS chat_audit_log (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        device_label TEXT DEFAULT '',
+        prompt_text TEXT NOT NULL,
+        response_text TEXT NOT NULL,
+        blocked INTEGER NOT NULL DEFAULT 0,
+        block_stage TEXT DEFAULT '',
+        block_category TEXT DEFAULT '',
+        block_reason TEXT DEFAULT '',
+        age_preset TEXT DEFAULT 'strict_under_10'
+      )`
+    ),
+  ]);
+}
+
+async function loadParentSettings(env, signedSettingsToken) {
+  // 1. Prefer centralized D1 storage when attached
+  if (env.DB) {
+    try {
+      await ensureD1Tables(env.DB);
+      const row = await env.DB.prepare(
+        "SELECT settings_json FROM parent_settings WHERE id = 1"
+      ).first();
+      if (row && row.settings_json) {
+        return sanitizeParentSettings(JSON.parse(row.settings_json));
+      }
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          message: "d1 load settings failed",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
+  }
+
+  // 2. Otherwise accept HMAC-signed parent settings token (tamper-proof)
+  if (signedSettingsToken) {
+    const verified = await verifySignedPayload(env, "parent-settings", signedSettingsToken);
+    if (verified && verified.settings) {
+      return sanitizeParentSettings(verified.settings);
+    }
+  }
+
+  // 3. Always fall back to strict child-safe defaults
+  return sanitizeParentSettings(DEFAULT_PARENT_SETTINGS);
+}
+
+async function writeAuditLogToD1(env, entry) {
+  if (!env.DB) return;
+  try {
+    await ensureD1Tables(env.DB);
+    await env.DB.prepare(
+      `INSERT INTO chat_audit_log (
+        id, created_at, device_label, prompt_text, response_text,
+        blocked, block_stage, block_category, block_reason, age_preset
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        entry.id,
+        entry.createdAt,
+        String(entry.deviceLabel || "").slice(0, 60),
+        String(entry.prompt || "").slice(0, 1200),
+        String(entry.response || "").slice(0, 2000),
+        entry.blocked ? 1 : 0,
+        String(entry.blockStage || "").slice(0, 40),
+        String(entry.blockCategory || "").slice(0, 60),
+        String(entry.blockReason || "").slice(0, 200),
+        String(entry.agePreset || "strict_under_10")
+      )
+      .run();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        message: "d1 audit log write failed",
+        error: error instanceof Error ? error.message : String(error),
+      })
+    );
+  }
+}
+
+// ============================================================================
+// Gemini Text-Only REST Call
+// ============================================================================
+
+function getSafeModelName(env) {
+  const configured = String(env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+  return ALLOWED_TEXT_MODELS.has(configured) ? configured : "gemini-2.5-flash";
+}
+
+function buildSanitizedContents(history, prompt) {
+  const contents = [];
+  if (Array.isArray(history)) {
+    const recent = history.slice(-MAX_HISTORY_TURNS);
+    for (const turn of recent) {
+      if (!turn || typeof turn !== "object") continue;
+      const role = turn.role === "model" ? "model" : turn.role === "user" ? "user" : null;
+      const text = typeof turn.text === "string" ? turn.text.trim().slice(0, MAX_HISTORY_TURN_CHARS) : "";
+      if (!role || !text) continue;
+      // Never pass any image/media data to Gemini — strictly text parts only
+      contents.push({ role, parts: [{ text }] });
+    }
+  }
+  contents.push({ role: "user", parts: [{ text: prompt }] });
+  return contents;
+}
+
+async function callGeminiTextOnly(env, prompt, history, settings) {
+  const model = getSafeModelName(env);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const body = {
+    systemInstruction: {
+      parts: [{ text: buildSystemInstruction(settings) }],
+    },
+    contents: buildSanitizedContents(history, prompt),
+    safetySettings: GEMINI_SAFETY_SETTINGS,
+    generationConfig: {
+      responseModalities: ["TEXT"],
+      temperature: settings.agePreset === "strict_under_10" ? 0.55 : 0.65,
+      maxOutputTokens: 900,
+    },
+  };
+
+  const upstream = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": env.GEMINI_API_KEY,
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    console.error(
+      JSON.stringify({
+        message: "gemini api error",
+        status: upstream.status,
+        detail: errText.slice(0, 400),
+      })
+    );
+    return {
+      ok: false,
+      status: upstream.status,
+      error: "Gemini could not answer right now. Please try again in a moment.",
+    };
+  }
+
+  const data = await upstream.json();
+
+  // Check prompt-level safety blocks from Gemini
+  if (data?.promptFeedback?.blockReason) {
+    return {
+      ok: true,
+      geminiBlocked: true,
+      blockReason: `Gemini prompt block: ${data.promptFeedback.blockReason}`,
+      text: "",
+    };
+  }
+
+  const candidate = Array.isArray(data?.candidates) ? data.candidates[0] : null;
+  if (!candidate) {
+    return {
+      ok: true,
+      geminiBlocked: true,
+      blockReason: "Gemini returned no safe candidate",
+      text: "",
+    };
+  }
+
+  if (candidate.finishReason && GEMINI_BLOCKED_FINISH_REASONS.has(candidate.finishReason)) {
+    return {
+      ok: true,
+      geminiBlocked: true,
+      blockReason: `Gemini finishReason: ${candidate.finishReason}`,
+      text: "",
+    };
+  }
+
+  // Extract ONLY plain text parts; discard any inlineData / fileData / non-text parts
+  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+  const textChunks = [];
+  for (const part of parts) {
+    if (part && typeof part.text === "string") {
+      textChunks.push(part.text);
+    }
+  }
+
+  return {
+    ok: true,
+    geminiBlocked: false,
+    text: textChunks.join("\n").trim(),
+  };
+}
+
+// ============================================================================
+// API Route Handlers
+// ============================================================================
+
+async function handleGetConfig(request, env) {
+  const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
+  const settings = await loadParentSettings(env, signedToken);
+  const activeCount = Object.values(settings.categories).filter(Boolean).length;
+
+  return jsonResponse({
+    geminiConfigured: Boolean(env.GEMINI_API_KEY),
+    parentPinConfigured: Boolean(env.PARENT_PIN),
+    d1Enabled: Boolean(env.DB),
+    model: getSafeModelName(env),
+    agePreset: settings.agePreset,
+    dailyMessageLimit: settings.dailyMessageLimit,
+    quietHoursEnabled: settings.quietHoursEnabled,
+    quietStart: settings.quietStart,
+    quietEnd: settings.quietEnd,
+    homeworkHelperMode: settings.homeworkHelperMode,
+    activeSafetyRuleCount: activeCount + settings.customBlockedWords.length,
+    categories: SAFETY_CATEGORIES,
+  });
+}
+
+async function handleChat(request, env, ctx) {
+  if (!env.GEMINI_API_KEY) {
+    return jsonResponse(
+      {
+        error:
+          "Clean Gemini is not connected to a Gemini API key yet. A parent needs to set GEMINI_API_KEY in Cloudflare Worker Secrets.",
+      },
+      503
+    );
+  }
+
+  const body = await readBoundedJson(request, MAX_CHAT_BODY_BYTES);
+
+  // Reject any attempt to smuggle images or files in the payload
+  if (body.image || body.images || body.file || body.files || body.inlineData || body.attachments) {
+    return jsonResponse(
+      {
+        blocked: true,
+        category: "image_media_request",
+        reply:
+          "Clean Gemini is strictly text-only and does not accept or show images or media files.",
+      },
+      200
+    );
+  }
+
+  const prompt = typeof body.message === "string" ? body.message.trim().slice(0, MAX_PROMPT_CHARS) : "";
+  const history = Array.isArray(body.history) ? body.history : [];
+  const signedSettingsToken =
+    typeof body.settingsToken === "string" ? body.settingsToken : "";
+  const clientMinutesOfDay = Number.isInteger(body.clientMinutesOfDay)
+    ? body.clientMinutesOfDay
+    : -1;
+  const deviceLabel = typeof body.deviceLabel === "string" ? body.deviceLabel.slice(0, 60) : "";
+
+  const settings = await loadParentSettings(env, signedSettingsToken);
+
+  // Check Quiet Hours first
+  if (isWithinQuietHours(settings, clientMinutesOfDay)) {
+    return jsonResponse({
+      blocked: true,
+      quietHours: true,
+      category: "quiet_hours",
+      reply: `Clean Gemini is resting for quiet hours (${settings.quietStart} to ${settings.quietEnd}). Come back tomorrow to chat and learn!`,
+    });
+  }
+
+  // Layer 1: Server-side Input Safety Gate (runs BEFORE Gemini is ever called)
+  const inputVerdict = evaluateInputSafety(prompt, settings);
+  if (!inputVerdict.allowed) {
+    const auditEntry = {
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      deviceLabel,
+      prompt,
+      response: inputVerdict.kidMessage,
+      blocked: true,
+      blockStage: "input",
+      blockCategory: inputVerdict.category,
+      blockReason: inputVerdict.reason,
+      agePreset: settings.agePreset,
+    };
+
+    console.log(
+      JSON.stringify({
+        message: "chat blocked at input",
+        category: inputVerdict.category,
+        agePreset: settings.agePreset,
+      })
+    );
+    ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+
+    return jsonResponse({
+      blocked: true,
+      blockStage: "input",
+      category: inputVerdict.category,
+      categoryLabel: inputVerdict.label,
+      reply: inputVerdict.kidMessage,
+      auditId: auditEntry.id,
+    });
+  }
+
+  // Layer 2: Call Gemini in strict text-only mode with BLOCK_LOW_AND_ABOVE
+  const geminiResult = await callGeminiTextOnly(env, prompt, history, settings);
+  if (!geminiResult.ok) {
+    return jsonResponse({ error: geminiResult.error }, 502);
+  }
+
+  if (geminiResult.geminiBlocked) {
+    const fallbackReply =
+      "I can't answer that question here because Clean Gemini is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
+    const auditEntry = {
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      deviceLabel,
+      prompt,
+      response: fallbackReply,
+      blocked: true,
+      blockStage: "gemini_safety",
+      blockCategory: "gemini_safety",
+      blockReason: geminiResult.blockReason,
+      agePreset: settings.agePreset,
+    };
+    console.log(
+      JSON.stringify({
+        message: "chat blocked by gemini safety",
+        reason: geminiResult.blockReason,
+      })
+    );
+    ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+
+    return jsonResponse({
+      blocked: true,
+      blockStage: "gemini_safety",
+      category: "gemini_safety",
+      categoryLabel: "Gemini Safety Shield",
+      reply: fallbackReply,
+      auditId: auditEntry.id,
+    });
+  }
+
+  // Layer 3: Server-side Output Sanitizer & Safety Post-Filter
+  const outputVerdict = sanitizeAndCheckOutput(geminiResult.text, settings);
+  if (!outputVerdict.allowed) {
+    const auditEntry = {
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      deviceLabel,
+      prompt,
+      response: outputVerdict.kidMessage,
+      blocked: true,
+      blockStage: "output",
+      blockCategory: outputVerdict.category,
+      blockReason: outputVerdict.reason,
+      agePreset: settings.agePreset,
+    };
+    console.log(
+      JSON.stringify({
+        message: "chat blocked at output",
+        category: outputVerdict.category,
+      })
+    );
+    ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+
+    return jsonResponse({
+      blocked: true,
+      blockStage: "output",
+      category: outputVerdict.category,
+      categoryLabel: outputVerdict.label,
+      reply: outputVerdict.kidMessage,
+      auditId: auditEntry.id,
+    });
+  }
+
+  // Safe text-only response ready!
+  const auditEntry = {
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    deviceLabel,
+    prompt,
+    response: outputVerdict.text,
+    blocked: false,
+    blockStage: "",
+    blockCategory: "",
+    blockReason:
+      outputVerdict.redactions.length > 0
+        ? `Sanitized: ${outputVerdict.redactions.join(", ")}`
+        : "",
+    agePreset: settings.agePreset,
+  };
+  ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+
+  return jsonResponse({
+    blocked: false,
+    reply: outputVerdict.text,
+    redactions: outputVerdict.redactions,
+    auditId: auditEntry.id,
+  });
+}
+
+async function handleParentLogin(request, env) {
+  if (!env.PARENT_PIN) {
+    return jsonResponse(
+      {
+        error:
+          "PARENT_PIN is not configured yet. Add a PARENT_PIN secret in your Cloudflare Worker settings to unlock Parent Controls.",
+        pinNotConfigured: true,
+      },
+      503
+    );
+  }
+
+  const body = await readBoundedJson(request, 2048);
+  const pin = String(body.pin || "").trim();
+  if (!pin) {
+    return jsonResponse({ error: "Please enter your Parent PIN." }, 400);
+  }
+
+  const matches = await verifySecretConstantTime(pin, env.PARENT_PIN);
+  if (!matches) {
+    console.log(JSON.stringify({ message: "parent login failed" }));
+    return jsonResponse({ error: "Incorrect Parent PIN." }, 401);
+  }
+
+  const exp = Date.now() + PARENT_SESSION_TTL_MS;
+  const sessionToken = await signPayload(env, "parent-session", {
+    role: "parent",
+    jti: crypto.randomUUID(),
+    exp,
+  });
+
+  if (!sessionToken) {
+    return jsonResponse({ error: "Unable to create parent session." }, 500);
+  }
+
+  console.log(JSON.stringify({ message: "parent login succeeded" }));
+  return jsonResponse({ token: sessionToken, expiresAt: exp });
+}
+
+async function handleGetParentSettings(request, env) {
+  const auth = await requireParentAuth(request, env);
+  if (!auth.ok) return auth.response;
+
+  const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
+  const settings = await loadParentSettings(env, signedToken);
+
+  return jsonResponse({
+    settings,
+    categories: SAFETY_CATEGORIES,
+    d1Enabled: Boolean(env.DB),
+  });
+}
+
+async function handleSaveParentSettings(request, env) {
+  const auth = await requireParentAuth(request, env);
+  if (!auth.ok) return auth.response;
+
+  const body = await readBoundedJson(request, MAX_SETTINGS_BODY_BYTES);
+  const sanitized = sanitizeParentSettings(body.settings || body);
+
+  if (env.DB) {
+    await ensureD1Tables(env.DB);
+    await env.DB.prepare(
+      `INSERT INTO parent_settings (id, settings_json, updated_at)
+       VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at`
+    )
+      .bind(JSON.stringify(sanitized), new Date().toISOString())
+      .run();
+  }
+
+  const settingsToken = await signPayload(env, "parent-settings", {
+    settings: sanitized,
+    updatedAt: Date.now(),
+  });
+
+  console.log(
+    JSON.stringify({
+      message: "parent settings updated",
+      agePreset: sanitized.agePreset,
+      customWordCount: sanitized.customBlockedWords.length,
+      d1Enabled: Boolean(env.DB),
+    })
+  );
+
+  return jsonResponse({
+    settings: sanitized,
+    settingsToken,
+    d1Enabled: Boolean(env.DB),
+  });
+}
+
+async function handleGetParentLogs(request, env) {
+  const auth = await requireParentAuth(request, env);
+  if (!auth.ok) return auth.response;
+
+  if (!env.DB) {
+    return jsonResponse({ d1Enabled: false, logs: [] });
+  }
+
+  const url = new URL(request.url);
+  const blockedOnly = url.searchParams.get("blockedOnly") === "1";
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "100"), 1), 250);
+
+  await ensureD1Tables(env.DB);
+  const query = blockedOnly
+    ? "SELECT * FROM chat_audit_log WHERE blocked = 1 ORDER BY created_at DESC LIMIT ?"
+    : "SELECT * FROM chat_audit_log ORDER BY created_at DESC LIMIT ?";
+
+  const result = await env.DB.prepare(query).bind(limit).all();
+  return jsonResponse({
+    d1Enabled: true,
+    logs: Array.isArray(result.results) ? result.results : [],
+  });
+}
+
+async function handleDeleteParentLogs(request, env) {
+  const auth = await requireParentAuth(request, env);
+  if (!auth.ok) return auth.response;
+
+  if (env.DB) {
+    await ensureD1Tables(env.DB);
+    await env.DB.prepare("DELETE FROM chat_audit_log").run();
+  }
+
+  console.log(JSON.stringify({ message: "parent audit logs cleared" }));
+  return jsonResponse({ cleared: true, d1Enabled: Boolean(env.DB) });
+}
+
+// ============================================================================
+// Main Worker Entrypoint
+// ============================================================================
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      const url = new URL(request.url);
+      const pathname = url.pathname;
+
+      // Edge-level media blocker: refuse ANY image/video/audio file request
+      if (BLOCKED_MEDIA_EXTENSIONS.test(pathname)) {
+        return new Response("Images and media are blocked in Clean Gemini.", {
+          status: 403,
+          headers: applySecurityHeaders(
+            new Headers({ "Content-Type": "text/plain; charset=utf-8" })
+          ),
+        });
+      }
+
+      // API Routes
+      if (pathname.startsWith("/api/")) {
+        if (pathname === "/api/config" && request.method === "GET") {
+          return await handleGetConfig(request, env);
+        }
+        if (pathname === "/api/chat" && request.method === "POST") {
+          return await handleChat(request, env, ctx);
+        }
+        if (pathname === "/api/parent/login" && request.method === "POST") {
+          return await handleParentLogin(request, env);
+        }
+        if (pathname === "/api/parent/settings" && request.method === "GET") {
+          return await handleGetParentSettings(request, env);
+        }
+        if (pathname === "/api/parent/settings" && request.method === "POST") {
+          return await handleSaveParentSettings(request, env);
+        }
+        if (pathname === "/api/parent/logs" && request.method === "GET") {
+          return await handleGetParentLogs(request, env);
+        }
+        if (pathname === "/api/parent/logs" && request.method === "DELETE") {
+          return await handleDeleteParentLogs(request, env);
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }
+
+      // Serve static PWA assets and attach strict Zero-Image CSP headers to every response
+      const assetResponse = await env.ASSETS.fetch(request);
+      const headers = applySecurityHeaders(new Headers(assetResponse.headers));
+
+      // Double-check response MIME type — NEVER serve an image/video/audio MIME type
+      const contentType = (headers.get("Content-Type") || "").toLowerCase();
+      if (
+        contentType.startsWith("image/") ||
+        contentType.startsWith("video/") ||
+        contentType.startsWith("audio/")
+      ) {
+        return new Response("Images and media are blocked in Clean Gemini.", {
+          status: 403,
+          headers: applySecurityHeaders(
+            new Headers({ "Content-Type": "text/plain; charset=utf-8" })
+          ),
+        });
+      }
+
+      return new Response(assetResponse.body, {
+        status: assetResponse.status,
+        statusText: assetResponse.statusText,
+        headers,
+      });
+    } catch (error) {
+      const status = typeof error?.status === "number" ? error.status : 500;
+      const message =
+        status < 500 && error instanceof Error ? error.message : "Internal server error";
+      console.error(
+        JSON.stringify({
+          message: "unhandled worker error",
+          status,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+      return jsonResponse({ error: message }, status);
+    }
+  },
+};

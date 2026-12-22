@@ -1,0 +1,12 @@
+src/
+wrangler.jsonc
+wrangler.toml
+.assetsignore
+.git/
+.gitignore
+.dev.vars
+.env
+README.md
+schema.sql
+node_modules/
+tests/
