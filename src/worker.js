@@ -416,10 +416,46 @@ async function callGeminiTextOnly(env, prompt, history, settings) {
 // API Route Handlers
 // ============================================================================
 
+function getLocalDayStartIso(rawTzOffsetMinutes) {
+  const tzOffset = Number.isFinite(Number(rawTzOffsetMinutes))
+    ? Math.max(-840, Math.min(840, Math.round(Number(rawTzOffsetMinutes))))
+    : 0;
+  // JS getTimezoneOffset() returns UTC - local in minutes (e.g. +420 for UTC-7)
+  const offsetMs = tzOffset * 60 * 1000;
+  const localNow = new Date(Date.now() - offsetMs);
+  const localMidnightUtcMs =
+    Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()) + offsetMs;
+  return new Date(localMidnightUtcMs).toISOString();
+}
+
+async function countTodayAllowedMessagesInD1(env, dayStartIso) {
+  if (!env.DB) return null;
+  try {
+    await ensureD1Tables(env.DB);
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM chat_audit_log WHERE blocked = 0 AND created_at >= ?"
+    )
+      .bind(dayStartIso)
+      .first();
+    return Number(row?.cnt || 0);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        message: "d1 daily count query failed",
+        error: error instanceof Error ? error.message : String(error),
+      })
+    );
+    return null;
+  }
+}
+
 async function handleGetConfig(request, env) {
+  const url = new URL(request.url);
   const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
   const settings = await loadParentSettings(env, signedToken);
   const activeCount = Object.values(settings.categories).filter(Boolean).length;
+  const dayStartIso = getLocalDayStartIso(url.searchParams.get("tzOffset"));
+  const dailyUsed = await countTodayAllowedMessagesInD1(env, dayStartIso);
 
   return jsonResponse({
     geminiConfigured: Boolean(env.GEMINI_API_KEY),
@@ -428,6 +464,7 @@ async function handleGetConfig(request, env) {
     model: getSafeModelName(env),
     agePreset: settings.agePreset,
     dailyMessageLimit: settings.dailyMessageLimit,
+    dailyUsed: typeof dailyUsed === "number" ? dailyUsed : null,
     quietHoursEnabled: settings.quietHoursEnabled,
     quietStart: settings.quietStart,
     quietEnd: settings.quietEnd,
@@ -470,6 +507,9 @@ async function handleChat(request, env, ctx) {
   const clientMinutesOfDay = Number.isInteger(body.clientMinutesOfDay)
     ? body.clientMinutesOfDay
     : -1;
+  const clientTzOffsetMinutes = Number.isFinite(Number(body.clientTzOffsetMinutes))
+    ? Number(body.clientTzOffsetMinutes)
+    : 0;
   const deviceLabel = typeof body.deviceLabel === "string" ? body.deviceLabel.slice(0, 60) : "";
 
   const settings = await loadParentSettings(env, signedSettingsToken);
@@ -482,6 +522,23 @@ async function handleChat(request, env, ctx) {
       category: "quiet_hours",
       reply: `Clean AI is resting for quiet hours (${settings.quietStart} to ${settings.quietEnd}). Come back tomorrow to chat and learn!`,
     });
+  }
+
+  // Server-side Daily Inquiry Limit Gate (tamper-proof when D1 is enabled)
+  let serverDailyUsed = null;
+  if (settings.dailyMessageLimit > 0 && env.DB) {
+    const dayStartIso = getLocalDayStartIso(clientTzOffsetMinutes);
+    serverDailyUsed = await countTodayAllowedMessagesInD1(env, dayStartIso);
+    if (typeof serverDailyUsed === "number" && serverDailyUsed >= settings.dailyMessageLimit) {
+      return jsonResponse({
+        blocked: true,
+        dailyLimitReached: true,
+        dailyUsed: serverDailyUsed,
+        category: "daily_limit",
+        categoryLabel: "Daily Limit",
+        reply: `You're out of inquiries for today (${settings.dailyMessageLimit} of ${settings.dailyMessageLimit} used). Great job learning — come back tomorrow for more!`,
+      });
+    }
   }
 
   // Layer 1: Server-side Input Safety Gate (runs BEFORE Gemini is ever called)
@@ -607,13 +664,15 @@ async function handleChat(request, env, ctx) {
         : "",
     agePreset: settings.agePreset,
   };
-  ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+  await writeAuditLogToD1(env, auditEntry);
+  const nextDailyUsed = typeof serverDailyUsed === "number" ? serverDailyUsed + 1 : null;
 
   return jsonResponse({
     blocked: false,
     reply: outputVerdict.text,
     redactions: outputVerdict.redactions,
     auditId: auditEntry.id,
+    dailyUsed: nextDailyUsed,
   });
 }
 

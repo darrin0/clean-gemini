@@ -401,14 +401,31 @@ function updateStatusUI({ justIncremented = false } = {}) {
   }
 }
 
+function syncDailyMessageCount(serverUsed) {
+  if (typeof serverUsed !== "number" || !Number.isFinite(serverUsed) || serverUsed < 0) return;
+  const count = Math.round(serverUsed);
+  try {
+    localStorage.setItem(DAILY_COUNT_KEY, JSON.stringify({ date: getTodayKey(), count }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function refreshAppConfig() {
   try {
     const token = getSignedSettingsToken();
     const headers = token ? { "X-Parent-Settings-Token": token } : {};
-    const res = await fetch("/api/config", { headers, cache: "no-store" });
+    const tzOffset = new Date().getTimezoneOffset();
+    const res = await fetch(`/api/config?tzOffset=${encodeURIComponent(tzOffset)}`, {
+      headers,
+      cache: "no-store",
+    });
     if (res.ok) {
       const data = await res.json();
       state.config = { ...state.config, ...data };
+      if (typeof data.dailyUsed === "number") {
+        syncDailyMessageCount(data.dailyUsed);
+      }
       updateStatusUI();
     }
   } catch {
@@ -459,6 +476,7 @@ async function sendMessage(rawText) {
         history: state.history.slice(-10),
         settingsToken: getSignedSettingsToken(),
         clientMinutesOfDay,
+        clientTzOffsetMinutes: now.getTimezoneOffset(),
         deviceLabel: getDeviceLabel(),
       }),
     });
@@ -487,13 +505,18 @@ async function sendMessage(rawText) {
     });
 
     let incremented = false;
+    if (typeof data.dailyUsed === "number") {
+      syncDailyMessageCount(data.dailyUsed);
+    }
     if (!isBlocked) {
       state.history.push({ role: "user", text: prompt });
       state.history.push({ role: "model", text: reply });
       if (state.history.length > 16) {
         state.history = state.history.slice(-16);
       }
-      incrementDailyMessageCount();
+      if (typeof data.dailyUsed !== "number") {
+        incrementDailyMessageCount();
+      }
       incremented = true;
     }
 
@@ -591,6 +614,14 @@ function init() {
   installInputGuards();
 
   if ("serviceWorker" in navigator) {
+    let swReloading = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController && !swReloading) {
+        swReloading = true;
+        window.location.reload();
+      }
+    });
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
