@@ -289,8 +289,8 @@ async function writeAuditLogToD1(env, entry) {
 // ============================================================================
 
 function getSafeModelName(env) {
-  const configured = String(env.GEMINI_MODEL || "gemini-2.5-flash").trim();
-  return ALLOWED_TEXT_MODELS.has(configured) ? configured : "gemini-2.5-flash";
+  const configured = String(env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
+  return ALLOWED_TEXT_MODELS.has(configured) ? configured : "gemini-3.5-flash-lite";
 }
 
 function buildSanitizedContents(history, prompt) {
