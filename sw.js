@@ -1,9 +1,10 @@
 // ============================================================================
 // Clean Gemini — Service Worker
-// Caches text-only app shell AND blocks any image/video/audio fetches at SW layer
+// Caches text-only app shell + static PWA launcher icons, and blocks ALL other
+// image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-gemini-v3";
+const CACHE_NAME = "clean-gemini-v4";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -11,8 +12,12 @@ const SHELL_ASSETS = [
   "/js/app.js",
   "/js/parent.js",
   "/manifest.json",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
 ];
 
+// Only the two static app-launcher icons are ever permitted; all other media is blocked
+const ALLOWED_PWA_ICONS = new Set(["/icons/icon-192.png", "/icons/icon-512.png"]);
 const BLOCKED_DESTINATIONS = new Set(["image", "video", "audio", "object", "embed", "frame", "iframe"]);
 
 self.addEventListener("install", (event) => {
@@ -33,11 +38,12 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+  const url = new URL(request.url);
 
-  // Layer 5 Image/Media Blocker: refuse ANY image, video, audio, or embed fetch
-  if (BLOCKED_DESTINATIONS.has(request.destination)) {
+  // Never allow cross-origin fetches from the app
+  if (url.origin !== self.location.origin) {
     event.respondWith(
-      new Response("Media blocked by Clean Gemini.", {
+      new Response("External origins are blocked in Clean Gemini.", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       })
@@ -45,12 +51,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  const url = new URL(request.url);
-
-  // Never allow cross-origin fetches from the app
-  if (url.origin !== self.location.origin) {
+  // Layer 5 Image/Media Blocker: refuse ANY image/video/audio/embed except the 2 static launcher icons
+  const isAllowedIcon = request.destination === "image" && ALLOWED_PWA_ICONS.has(url.pathname);
+  if (BLOCKED_DESTINATIONS.has(request.destination) && !isAllowedIcon) {
     event.respondWith(
-      new Response("External origins are blocked in Clean Gemini.", {
+      new Response("Media blocked by Clean Gemini.", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       })

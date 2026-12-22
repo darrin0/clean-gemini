@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self';"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self';"
   />
   <meta name="theme-color" content="#0f766e" />
   <meta name="description" content="Clean Gemini — A strictly text-only, kid-safe AI learning assistant with zero images and parental controls." />
   <title>Clean Gemini — Kid-Safe Text-Only AI</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -53,6 +55,10 @@
               </div>
             </div>
             <div class="menu-divider" role="separator"></div>
+            <button type="button" class="menu-action-btn hidden" id="installAppBtn" role="menuitem">
+              <span>Install App</span>
+              <span class="menu-action-hint">PWA</span>
+            </button>
             <button type="button" class="menu-action-btn" id="parentLockBtn" role="menuitem">
               <span>Parent Controls</span>
               <span class="menu-action-hint">PIN</span>

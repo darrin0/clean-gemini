@@ -23,12 +23,15 @@ const MAX_HISTORY_TURNS = 10;
 const MAX_HISTORY_TURN_CHARS = 800;
 const PARENT_SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
-// Block ALL images, videos, audio, embeds, and external media at the HTTP header layer
+// Block ALL external images, data/blob images, videos, audio, embeds, and frames at the HTTP header layer.
+// img-src 'self' allows ONLY our two static same-origin PWA launcher icons (/icons/icon-192.png, /icons/icon-512.png);
+// every other image path or image/* MIME type is blocked with 403 below.
 const STRICT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'none'",
+  "img-src 'self'",
+  "manifest-src 'self'",
   "media-src 'none'",
   "frame-src 'none'",
   "object-src 'none'",
@@ -39,6 +42,7 @@ const STRICT_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+const ALLOWED_PWA_ICON_PATHS = new Set(["/icons/icon-192.png", "/icons/icon-512.png"]);
 const BLOCKED_MEDIA_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|tiff?|heic|mp4|webm|mov|m4v|mp3|wav|ogg|pdf)$/i;
 
 const GEMINI_BLOCKED_FINISH_REASONS = new Set([
@@ -753,8 +757,9 @@ export default {
         });
       }
 
-      // Edge-level media blocker: refuse ANY image/video/audio file request
-      if (BLOCKED_MEDIA_EXTENSIONS.test(pathname)) {
+      // Edge-level media blocker: refuse ANY image/video/audio file request except our 2 static PWA launcher icons
+      const isAllowedPwaIcon = ALLOWED_PWA_ICON_PATHS.has(pathname);
+      if (BLOCKED_MEDIA_EXTENSIONS.test(pathname) && !isAllowedPwaIcon) {
         return new Response("Images and media are blocked in Clean Gemini.", {
           status: 403,
           headers: applySecurityHeaders(
@@ -793,10 +798,10 @@ export default {
       const assetResponse = await env.ASSETS.fetch(request);
       const headers = applySecurityHeaders(new Headers(assetResponse.headers));
 
-      // Double-check response MIME type — NEVER serve an image/video/audio MIME type
+      // Double-check response MIME type — NEVER serve an image/video/audio MIME type except our 2 static PWA launcher icons
       const contentType = (headers.get("Content-Type") || "").toLowerCase();
       if (
-        contentType.startsWith("image/") ||
+        (contentType.startsWith("image/") && !isAllowedPwaIcon) ||
         contentType.startsWith("video/") ||
         contentType.startsWith("audio/")
       ) {

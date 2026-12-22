@@ -57,10 +57,12 @@ const els = {
   composerMeta: document.getElementById("composerMeta"),
   charCount: document.getElementById("charCount"),
   newChatBtn: document.getElementById("newChatBtn"),
+  installAppBtn: document.getElementById("installAppBtn"),
   toast: document.getElementById("toast"),
 };
 
 let toastTimer = null;
+let deferredInstallPrompt = null;
 
 function showToast(message, durationMs = 4500) {
   els.toast.textContent = message;
@@ -567,6 +569,40 @@ function init() {
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  // Capture browser PWA install prompt so user can install in 1 click from Menu
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    if (els.installAppBtn) {
+      els.installAppBtn.classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    if (els.installAppBtn) {
+      els.installAppBtn.classList.add("hidden");
+    }
+    showToast("Clean Gemini has been installed!");
+  });
+
+  if (els.installAppBtn) {
+    els.installAppBtn.addEventListener("click", async () => {
+      closeAppMenu();
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      try {
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice?.outcome === "accepted") {
+          els.installAppBtn.classList.add("hidden");
+        }
+      } catch {
+        // ignore prompt cancellation
+      }
+      deferredInstallPrompt = null;
+    });
   }
 
   // Dropdown Menu handlers
