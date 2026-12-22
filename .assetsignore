@@ -3,6 +3,7 @@ wrangler.jsonc
 wrangler.toml
 .assetsignore
 .git/
+.gitattributes
 .gitignore
 .dev.vars
 .env
