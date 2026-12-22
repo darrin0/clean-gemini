@@ -33,8 +33,8 @@
   box-sizing: border-box;
 }
 
-/* Failsafe: structurally hide any media element even before JS strips it */
-img,
+/* Failsafe: structurally hide any media element (except our static allowlisted brand logos) even before JS strips it */
+img:not(.brand-logo),
 picture,
 svg,
 video,
@@ -109,29 +109,13 @@ body {
   min-width: 0;
 }
 
-.brand-emblem {
-  position: relative;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background-color: var(--primary);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 14px;
-  letter-spacing: 0.02em;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.brand-logo {
+  display: block;
+  width: 46px;
+  height: 46px;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(46, 16, 101, 0.22);
-}
-
-.brand-emblem::after {
-  content: "";
-  position: absolute;
-  inset: 3.5px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(196, 181, 253, 0.65);
+  object-fit: contain;
+  user-select: none;
   pointer-events: none;
 }
 
@@ -253,36 +237,10 @@ body {
   background-color: var(--surface-soft);
 }
 
-.suite-mini-badge {
-  position: relative;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  color: #ffffff;
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+.suite-mini-logo {
+  width: 30px;
+  height: 30px;
 }
-
-.suite-mini-badge::after {
-  content: "";
-  position: absolute;
-  inset: 2.5px;
-  border-radius: 50%;
-  border: 1.25px solid rgba(255, 255, 255, 0.36);
-  pointer-events: none;
-}
-
-.suite-cs { background-color: #0f172a; }
-.suite-cs::after { border-color: rgba(45, 212, 191, 0.55); }
-.suite-cm { background-color: #15803d; }
-.suite-cm::after { border-color: rgba(134, 239, 172, 0.6); }
-.suite-cb { background-color: #1d4ed8; }
-.suite-cb::after { border-color: rgba(147, 197, 253, 0.6); }
 
 .install-banner {
   display: flex;

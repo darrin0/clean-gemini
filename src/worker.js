@@ -42,7 +42,14 @@ const STRICT_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-const ALLOWED_PWA_ICON_PATHS = new Set(["/icons/icon-192.png", "/icons/icon-512.png"]);
+const ALLOWED_PWA_ICON_PATHS = new Set([
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/logo-suite.png",
+  "/icons/logo-ai.png",
+  "/icons/logo-music.png",
+  "/icons/logo-browser.png",
+]);
 const BLOCKED_MEDIA_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|tiff?|heic|mp4|webm|mov|m4v|mp3|wav|ogg|pdf)$/i;
 
 const GEMINI_BLOCKED_FINISH_REASONS = new Set([

@@ -4,7 +4,7 @@
 // image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-ai-v7";
+const CACHE_NAME = "clean-ai-v8";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -14,10 +14,21 @@ const SHELL_ASSETS = [
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/icons/logo-suite.png",
+  "/icons/logo-ai.png",
+  "/icons/logo-music.png",
+  "/icons/logo-browser.png",
 ];
 
-// Only the two static app-launcher icons are ever permitted; all other media is blocked
-const ALLOWED_PWA_ICONS = new Set(["/icons/icon-192.png", "/icons/icon-512.png"]);
+// Only our static PWA launcher & brand logo icons are ever permitted; all other media is blocked
+const ALLOWED_PWA_ICONS = new Set([
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/logo-suite.png",
+  "/icons/logo-ai.png",
+  "/icons/logo-music.png",
+  "/icons/logo-browser.png",
+]);
 const BLOCKED_DESTINATIONS = new Set(["image", "video", "audio", "object", "embed", "frame", "iframe"]);
 
 self.addEventListener("install", (event) => {

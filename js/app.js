@@ -100,16 +100,35 @@ function toggleAppMenu() {
 // Failsafe Media-Blocker MutationObserver (DOM-level zero-image guarantee)
 // ============================================================================
 
+const ALLOWED_BRAND_LOGO_SRCS = new Set([
+  "/icons/logo-suite.png",
+  "/icons/logo-ai.png",
+  "/icons/logo-music.png",
+  "/icons/logo-browser.png",
+]);
+
+function isAllowedBrandLogo(node) {
+  return (
+    node.tagName === "IMG" &&
+    node.classList.contains("brand-logo") &&
+    ALLOWED_BRAND_LOGO_SRCS.has(node.getAttribute("src") || "")
+  );
+}
+
 function installDomMediaBlocker() {
   const purgeNode = (node) => {
     if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
     if (FORBIDDEN_TAGS.has(node.tagName)) {
-      node.remove();
+      if (!isAllowedBrandLogo(node)) {
+        node.remove();
+      }
       return;
     }
     if (node.querySelectorAll) {
       const bad = node.querySelectorAll("img,picture,svg,video,audio,iframe,object,embed,canvas,source");
-      bad.forEach((el) => el.remove());
+      bad.forEach((el) => {
+        if (!isAllowedBrandLogo(el)) el.remove();
+      });
     }
   };
 
