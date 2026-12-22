@@ -58,6 +58,10 @@ const els = {
   charCount: document.getElementById("charCount"),
   newChatBtn: document.getElementById("newChatBtn"),
   installAppBtn: document.getElementById("installAppBtn"),
+  installBanner: document.getElementById("installBanner"),
+  installBannerText: document.getElementById("installBannerText"),
+  installBannerBtn: document.getElementById("installBannerBtn"),
+  dismissInstallBannerBtn: document.getElementById("dismissInstallBannerBtn"),
   toast: document.getElementById("toast"),
 };
 
@@ -571,12 +575,49 @@ function init() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  // Capture browser PWA install prompt so user can install in 1 click from Menu
+  const isStandalone =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+  const requestedInstall = new URLSearchParams(window.location.search).get("install") === "1";
+
+  const showInstallBanner = (canPrompt) => {
+    if (isStandalone || !els.installBanner || !els.installBannerText || !els.installBannerBtn) return;
+    if (canPrompt) {
+      els.installBannerText.textContent = "Install Clean AI to your home screen for standalone app mode.";
+      els.installBannerBtn.classList.remove("hidden");
+    } else {
+      els.installBannerText.textContent =
+        "To install Clean AI, open your browser menu (⋮ or Share) and tap Install App / Add to Home Screen.";
+      els.installBannerBtn.classList.add("hidden");
+    }
+    els.installBanner.classList.remove("hidden");
+  };
+
+  const triggerInstallPrompt = async () => {
+    closeAppMenu();
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    try {
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === "accepted") {
+        if (els.installAppBtn) els.installAppBtn.classList.add("hidden");
+        if (els.installBanner) els.installBanner.classList.add("hidden");
+      }
+    } catch {
+      // ignore prompt cancellation
+    }
+    deferredInstallPrompt = null;
+  };
+
+  // Capture browser PWA install prompt so user can install in 1 click from Menu or Install banner
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     deferredInstallPrompt = event;
     if (els.installAppBtn) {
       els.installAppBtn.classList.remove("hidden");
+    }
+    if (requestedInstall) {
+      showInstallBanner(true);
     }
   });
 
@@ -585,24 +626,29 @@ function init() {
     if (els.installAppBtn) {
       els.installAppBtn.classList.add("hidden");
     }
+    if (els.installBanner) {
+      els.installBanner.classList.add("hidden");
+    }
     showToast("Clean AI has been installed!");
   });
 
   if (els.installAppBtn) {
-    els.installAppBtn.addEventListener("click", async () => {
-      closeAppMenu();
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      try {
-        const choice = await deferredInstallPrompt.userChoice;
-        if (choice?.outcome === "accepted") {
-          els.installAppBtn.classList.add("hidden");
-        }
-      } catch {
-        // ignore prompt cancellation
-      }
-      deferredInstallPrompt = null;
+    els.installAppBtn.addEventListener("click", triggerInstallPrompt);
+  }
+  if (els.installBannerBtn) {
+    els.installBannerBtn.addEventListener("click", triggerInstallPrompt);
+  }
+  if (els.dismissInstallBannerBtn && els.installBanner) {
+    els.dismissInstallBannerBtn.addEventListener("click", () => {
+      els.installBanner.classList.add("hidden");
     });
+  }
+  if (requestedInstall && !isStandalone) {
+    setTimeout(() => {
+      if (els.installBanner && els.installBanner.classList.contains("hidden")) {
+        showInstallBanner(Boolean(deferredInstallPrompt));
+      }
+    }, 650);
   }
 
   // Dropdown Menu handlers

@@ -7,7 +7,7 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self';"
   />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="theme-color" content="#6d28d9" />
   <meta name="apple-mobile-web-app-title" content="Clean AI" />
   <meta name="description" content="Clean AI — A strictly text-only, kid-safe AI learning assistant with zero images and parental controls. Part of Clean Suite." />
   <title>Clean AI — Clean Suite</title>
@@ -66,8 +66,8 @@
                 <span>Clean Suite Hub</span>
               </a>
               <a class="suite-link-item" href="https://clean-player.tvstandselect.workers.dev" role="menuitem">
-                <span class="suite-mini-badge suite-cp" aria-hidden="true">CP</span>
-                <span>Clean Play</span>
+                <span class="suite-mini-badge suite-cm" aria-hidden="true">CM</span>
+                <span>Clean Music</span>
               </a>
               <a class="suite-link-item" href="https://cleanbrowse.tvstandselect.workers.dev" role="menuitem">
                 <span class="suite-mini-badge suite-cb" aria-hidden="true">CB</span>
@@ -87,6 +87,15 @@
         </div>
       </div>
     </header>
+
+    <!-- PWA Install Banner (triggered via ?install=1 from Clean Suite hub) -->
+    <div class="install-banner hidden" id="installBanner" role="region" aria-label="Install Clean AI">
+      <span id="installBannerText">Install Clean AI to your home screen for standalone app mode.</span>
+      <div class="install-banner-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="installBannerBtn">Install Now</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="dismissInstallBannerBtn">Dismiss</button>
+      </div>
+    </div>
 
     <!-- Notice Banner (Setup / Quiet Hours / 10-Left / Out of Inquiries) -->
     <div class="notice-banner hidden" id="noticeBanner" role="status" aria-live="polite"></div>
