@@ -8,8 +8,9 @@
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self';"
   />
   <meta name="theme-color" content="#0f766e" />
-  <meta name="description" content="Clean Gemini — A strictly text-only, kid-safe AI learning assistant with zero images and parental controls." />
-  <title>Clean Gemini — Kid-Safe Text-Only AI</title>
+  <meta name="apple-mobile-web-app-title" content="Clean AI" />
+  <meta name="description" content="Clean AI — A strictly text-only, kid-safe AI learning assistant with zero images and parental controls. Part of Clean Suite." />
+  <title>Clean AI — Clean Suite</title>
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
@@ -20,8 +21,11 @@
     <!-- Clean Top Navigation Bar -->
     <header class="top-bar">
       <div class="brand-group">
-        <div class="brand-emblem" aria-hidden="true">CG</div>
-        <h1 class="brand-title">Clean Gemini</h1>
+        <div class="brand-emblem" aria-hidden="true">CA</div>
+        <div class="brand-title-stack">
+          <h1 class="brand-title">Clean AI</h1>
+          <a href="https://clean-suite.tvstandselect.workers.dev" class="brand-suite-tag">Clean Suite</a>
+        </div>
       </div>
 
       <div class="header-actions">
@@ -55,8 +59,24 @@
               </div>
             </div>
             <div class="menu-divider" role="separator"></div>
+            <div class="menu-section-label">Clean Suite Apps</div>
+            <div class="menu-suite-links">
+              <a class="suite-link-item" href="https://clean-suite.tvstandselect.workers.dev" role="menuitem">
+                <span class="suite-mini-badge suite-cs" aria-hidden="true">CS</span>
+                <span>Clean Suite Hub</span>
+              </a>
+              <a class="suite-link-item" href="https://clean-player.tvstandselect.workers.dev" role="menuitem">
+                <span class="suite-mini-badge suite-cp" aria-hidden="true">CP</span>
+                <span>Clean Play</span>
+              </a>
+              <a class="suite-link-item" href="https://cleanbrowse.tvstandselect.workers.dev" role="menuitem">
+                <span class="suite-mini-badge suite-cb" aria-hidden="true">CB</span>
+                <span>Clean Browse</span>
+              </a>
+            </div>
+            <div class="menu-divider" role="separator"></div>
             <button type="button" class="menu-action-btn hidden" id="installAppBtn" role="menuitem">
-              <span>Install App</span>
+              <span>Install Clean AI</span>
               <span class="menu-action-hint">PWA</span>
             </button>
             <button type="button" class="menu-action-btn" id="parentLockBtn" role="menuitem">
@@ -110,7 +130,7 @@
     <footer class="composer-bar">
       <div class="toast hidden" id="toast" role="alert"></div>
       <form class="composer-form" id="chatForm" autocomplete="off">
-        <label class="sr-only" for="promptInput">Ask Clean Gemini a question</label>
+        <label class="sr-only" for="promptInput">Ask Clean AI a question</label>
         <textarea
           id="promptInput"
           class="prompt-input"

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Clean Gemini",
-  "short_name": "Clean Gemini",
-  "description": "Strictly text-only, kid-safe Gemini AI learning assistant with zero images and parental controls.",
+  "name": "Clean AI — Clean Suite",
+  "short_name": "Clean AI",
+  "description": "Strictly text-only, kid-safe AI learning assistant with zero images and parental controls. Part of Clean Suite.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

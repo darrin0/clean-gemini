@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean Gemini — PIN-Locked Parent Dashboard & Audit Log Module
+// Clean AI (Clean Suite) — PIN-Locked Parent Dashboard & Audit Log Module
 // Zero innerHTML, in-memory-only session token, tamper-proof signed settings
 // ============================================================================
 
@@ -520,7 +520,7 @@ function renderAuditLogs(logs) {
     const respRow = document.createElement("div");
     respRow.className = "log-field";
     const respStrong = document.createElement("strong");
-    respStrong.textContent = "Clean Gemini replied: ";
+    respStrong.textContent = "Clean AI replied: ";
     respRow.appendChild(respStrong);
     respRow.appendChild(
       document.createTextNode(String(entry.response_text || "").slice(0, 280))
@@ -550,7 +550,7 @@ function exportLogsAsText() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `clean-gemini-audit-${new Date().toISOString().slice(0, 10)}.txt`;
+  a.download = `clean-ai-audit-${new Date().toISOString().slice(0, 10)}.txt`;
   document.body.appendChild(a);
   a.click();
   a.remove();

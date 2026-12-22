@@ -1,10 +1,10 @@
 // ============================================================================
-// Clean Gemini — Service Worker
+// Clean AI (Clean Suite) — Service Worker
 // Caches text-only app shell + static PWA launcher icons, and blocks ALL other
 // image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-gemini-v4";
+const CACHE_NAME = "clean-ai-v5";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -43,7 +43,7 @@ self.addEventListener("fetch", (event) => {
   // Never allow cross-origin fetches from the app
   if (url.origin !== self.location.origin) {
     event.respondWith(
-      new Response("External origins are blocked in Clean Gemini.", {
+      new Response("External origins are blocked in Clean AI.", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       })
@@ -55,7 +55,7 @@ self.addEventListener("fetch", (event) => {
   const isAllowedIcon = request.destination === "image" && ALLOWED_PWA_ICONS.has(url.pathname);
   if (BLOCKED_DESTINATIONS.has(request.destination) && !isAllowedIcon) {
     event.respondWith(
-      new Response("Media blocked by Clean Gemini.", {
+      new Response("Media blocked by Clean AI.", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       })

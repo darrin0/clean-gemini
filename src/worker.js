@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean Gemini — Cloudflare Worker Backend
+// Clean AI (Clean Suite) — Cloudflare Worker Backend
 // Enforces zero-image CSP headers, server-side child safety, hidden Gemini API
 // key, Parent PIN verification (Web Crypto), signed settings, and optional D1
 // ============================================================================
@@ -354,7 +354,7 @@ async function callGeminiTextOnly(env, prompt, history, settings) {
     return {
       ok: false,
       status: upstream.status,
-      error: "Gemini could not answer right now. Please try again in a moment.",
+      error: "Clean AI could not answer right now. Please try again in a moment.",
     };
   }
 
@@ -435,7 +435,7 @@ async function handleChat(request, env, ctx) {
     return jsonResponse(
       {
         error:
-          "Clean Gemini is not connected to a Gemini API key yet. A parent needs to set GEMINI_API_KEY in Cloudflare Worker Secrets.",
+          "Clean AI is not connected to an AI API key yet. A parent needs to set GEMINI_API_KEY in Cloudflare Worker Secrets.",
       },
       503
     );
@@ -450,7 +450,7 @@ async function handleChat(request, env, ctx) {
         blocked: true,
         category: "image_media_request",
         reply:
-          "Clean Gemini is strictly text-only and does not accept or show images or media files.",
+          "Clean AI is strictly text-only and does not accept or show images or media files.",
       },
       200
     );
@@ -473,7 +473,7 @@ async function handleChat(request, env, ctx) {
       blocked: true,
       quietHours: true,
       category: "quiet_hours",
-      reply: `Clean Gemini is resting for quiet hours (${settings.quietStart} to ${settings.quietEnd}). Come back tomorrow to chat and learn!`,
+      reply: `Clean AI is resting for quiet hours (${settings.quietStart} to ${settings.quietEnd}). Come back tomorrow to chat and learn!`,
     });
   }
 
@@ -520,7 +520,7 @@ async function handleChat(request, env, ctx) {
 
   if (geminiResult.geminiBlocked) {
     const fallbackReply =
-      "I can't answer that question here because Clean Gemini is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
+      "I can't answer that question here because Clean AI is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -545,7 +545,7 @@ async function handleChat(request, env, ctx) {
       blocked: true,
       blockStage: "gemini_safety",
       category: "gemini_safety",
-      categoryLabel: "Gemini Safety Shield",
+      categoryLabel: "AI Safety Shield",
       reply: fallbackReply,
       auditId: auditEntry.id,
     });
@@ -760,7 +760,7 @@ export default {
       // Edge-level media blocker: refuse ANY image/video/audio file request except our 2 static PWA launcher icons
       const isAllowedPwaIcon = ALLOWED_PWA_ICON_PATHS.has(pathname);
       if (BLOCKED_MEDIA_EXTENSIONS.test(pathname) && !isAllowedPwaIcon) {
-        return new Response("Images and media are blocked in Clean Gemini.", {
+        return new Response("Images and media are blocked in Clean AI.", {
           status: 403,
           headers: applySecurityHeaders(
             new Headers({ "Content-Type": "text/plain; charset=utf-8" })
@@ -805,7 +805,7 @@ export default {
         contentType.startsWith("video/") ||
         contentType.startsWith("audio/")
       ) {
-        return new Response("Images and media are blocked in Clean Gemini.", {
+        return new Response("Images and media are blocked in Clean AI.", {
           status: 403,
           headers: applySecurityHeaders(
             new Headers({ "Content-Type": "text/plain; charset=utf-8" })

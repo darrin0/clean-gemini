@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean Gemini — Kid-Safe Text-Only Frontend Controller
+// Clean AI (Clean Suite) — Kid-Safe Text-Only Frontend Controller
 // Strictly DOM-based text rendering (zero innerHTML, zero images, MutationObserver)
 // ============================================================================
 
@@ -270,7 +270,7 @@ function addMessageToUI({ role, text, blocked = false, badgeLabel = "" }) {
 
   const sender = document.createElement("div");
   sender.className = "message-sender";
-  sender.textContent = role === "user" ? "You" : blocked ? "Clean Gemini · Safety Shield" : "Clean Gemini";
+  sender.textContent = role === "user" ? "You" : blocked ? "Clean AI · Safety Shield" : "Clean AI";
   row.appendChild(sender);
 
   const bubble = document.createElement("div");
@@ -304,7 +304,7 @@ function addTypingIndicator() {
 
   const sender = document.createElement("div");
   sender.className = "message-sender";
-  sender.textContent = "Clean Gemini";
+  sender.textContent = "Clean AI";
   row.appendChild(sender);
 
   const bubble = document.createElement("div");
@@ -492,7 +492,7 @@ async function sendMessage(rawText) {
     typingRow.remove();
     addMessageToUI({
       role: "assistant",
-      text: "Could not reach Clean Gemini right now. Please check your internet connection and try again.",
+      text: "Could not reach Clean AI right now. Please check your internet connection and try again.",
       blocked: true,
       badgeLabel: "Offline",
     });
@@ -543,7 +543,7 @@ function installInputGuards() {
     for (const item of items) {
       if (item.kind === "file" || item.type.startsWith("image/") || item.type.startsWith("video/")) {
         event.preventDefault();
-        showToast("Clean Gemini is text-only — pasting images or files is blocked.");
+        showToast("Clean AI is text-only — pasting images or files is blocked.");
         return;
       }
     }
@@ -553,7 +553,7 @@ function installInputGuards() {
     window.addEventListener(evtName, (event) => {
       event.preventDefault();
       if (evtName === "drop") {
-        showToast("Clean Gemini is text-only — dropping images or files is blocked.");
+        showToast("Clean AI is text-only — dropping images or files is blocked.");
       }
     });
   });
@@ -585,7 +585,7 @@ function init() {
     if (els.installAppBtn) {
       els.installAppBtn.classList.add("hidden");
     }
-    showToast("Clean Gemini has been installed!");
+    showToast("Clean AI has been installed!");
   });
 
   if (els.installAppBtn) {
