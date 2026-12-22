@@ -15,38 +15,63 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Navigation Bar -->
+    <!-- Clean Top Navigation Bar -->
     <header class="top-bar">
       <div class="brand-group">
         <div class="brand-emblem" aria-hidden="true">CG</div>
-        <div class="brand-text">
-          <h1 class="brand-title">Clean Gemini</h1>
-          <div class="status-pills">
-            <span class="pill pill-safe" id="safetyBadge">Text-Only · Zero Images</span>
-            <span class="pill pill-mode" id="ageModeBadge">Strict Kid Mode</span>
-            <span class="pill pill-limit hidden" id="limitBadge"></span>
-          </div>
-        </div>
+        <h1 class="brand-title">Clean Gemini</h1>
       </div>
 
       <div class="header-actions">
         <button type="button" class="btn btn-secondary" id="newChatBtn">New Chat</button>
-        <button type="button" class="btn btn-parent" id="parentLockBtn">Parent Controls</button>
+        <div class="menu-wrapper" id="menuWrapper">
+          <button
+            type="button"
+            class="btn btn-secondary menu-trigger"
+            id="menuBtn"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="appMenu"
+          >
+            Menu
+          </button>
+
+          <div class="dropdown-menu hidden" id="appMenu" role="menu" aria-label="App status and controls">
+            <div class="menu-section-label">Safety &amp; Status</div>
+            <div class="menu-status-list">
+              <div class="menu-status-row">
+                <span class="menu-status-key">Media Filter</span>
+                <span class="pill pill-safe" id="safetyBadge">Text-Only · Zero Images</span>
+              </div>
+              <div class="menu-status-row">
+                <span class="menu-status-key">Age Level</span>
+                <span class="pill pill-mode" id="ageModeBadge">Strict Kids Mode (&lt;10)</span>
+              </div>
+              <div class="menu-status-row" id="limitMenuRow">
+                <span class="menu-status-key">Today's Inquiries</span>
+                <span class="pill pill-limit" id="limitBadge">40 / 40 left</span>
+              </div>
+            </div>
+            <div class="menu-divider" role="separator"></div>
+            <button type="button" class="menu-action-btn" id="parentLockBtn" role="menuitem">
+              <span>Parent Controls</span>
+              <span class="menu-action-hint">PIN</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
-    <!-- Setup / Quiet Hours Notice Banner -->
+    <!-- Notice Banner (Setup / Quiet Hours / 10-Left / Out of Inquiries) -->
     <div class="notice-banner hidden" id="noticeBanner" role="status" aria-live="polite"></div>
 
     <!-- Main Chat Area -->
-    <main class="chat-main" id="chatMain">
+    <main class="chat-main is-empty" id="chatMain">
       <!-- Empty Welcome View -->
       <section class="welcome-panel" id="welcomePanel">
-        <div class="welcome-badge">100% TEXT-ONLY · NO IMAGES · NO LINKS</div>
         <h2 class="welcome-heading">Hi there! What would you like to learn today?</h2>
         <p class="welcome-subtitle">
-          Ask about science, animals, space, math, reading, coding, or let's write a fun story together.
-          All images, videos, and unsafe topics are completely blocked here.
+          Ask about science, animals, space, math, coding, or let's write a fun story together.
         </p>
 
         <div class="starter-grid" id="starterGrid">
@@ -85,12 +110,11 @@
           class="prompt-input"
           rows="1"
           maxlength="1200"
-          placeholder="Ask a question, get homework help, or start a story..."
+          placeholder="Ask a question or start a story..."
         ></textarea>
         <button type="submit" class="btn btn-primary send-btn" id="sendBtn">Send</button>
       </form>
-      <div class="composer-meta">
-        <span>Text-only mode active · Images, uploads, and links are disabled</span>
+      <div class="composer-meta hidden" id="composerMeta">
         <span id="charCount">0 / 1200</span>
       </div>
     </footer>
@@ -98,7 +122,7 @@
 
   <!-- Parent Controls Modal (PIN-Locked) -->
   <div class="modal-backdrop hidden" id="parentModal" role="dialog" aria-modal="true" aria-labelledby="parentModalTitle">
-    <div class="modal-card">
+    <div class="modal-card is-login" id="parentModalCard">
       <header class="modal-header">
         <div>
           <h2 id="parentModalTitle" class="modal-title">Parent Controls</h2>
@@ -117,7 +141,7 @@
             id="parentPinInput"
             class="text-input pin-input"
             inputmode="numeric"
-            placeholder="Enter Parent PIN"
+            placeholder="Enter PIN"
             maxlength="32"
             required
           />
@@ -180,8 +204,8 @@
         <!-- Tab 2: Limits & Quiet Hours -->
         <section class="tab-panel hidden" id="panelLimits">
           <div class="form-group">
-            <label for="dailyLimitInput" class="field-label">Daily Message Limit (0 = Unlimited)</label>
-            <div class="field-hint">Helps balance screen time. Resets automatically each morning.</div>
+            <label for="dailyLimitInput" class="field-label">Daily Inquiry Limit (0 = Unlimited)</label>
+            <div class="field-hint">Shows a heads-up when 10 inquiries remain and pauses when out. Resets each morning.</div>
             <input type="number" id="dailyLimitInput" class="text-input" min="0" max="200" step="5" />
           </div>
 

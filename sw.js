@@ -3,7 +3,7 @@
 // Caches text-only app shell AND blocks any image/video/audio fetches at SW layer
 // ============================================================================
 
-const CACHE_NAME = "clean-gemini-v1";
+const CACHE_NAME = "clean-gemini-v3";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

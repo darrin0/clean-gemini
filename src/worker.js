@@ -745,6 +745,14 @@ export default {
       const url = new URL(request.url);
       const pathname = url.pathname;
 
+      // Return clean empty 204 for automatic browser /favicon.ico requests (still zero image data)
+      if (pathname === "/favicon.ico") {
+        return new Response(null, {
+          status: 204,
+          headers: applySecurityHeaders(new Headers()),
+        });
+      }
+
       // Edge-level media blocker: refuse ANY image/video/audio file request
       if (BLOCKED_MEDIA_EXTENSIONS.test(pathname)) {
         return new Response("Images and media are blocked in Clean Gemini.", {

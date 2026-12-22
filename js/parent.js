@@ -16,11 +16,13 @@ let currentLogs = [];
 let callbacks = {
   getAppConfig: () => ({}),
   onSettingsSaved: () => {},
+  onOpenModal: () => {},
 };
 
 const els = {
   parentLockBtn: document.getElementById("parentLockBtn"),
   parentModal: document.getElementById("parentModal"),
+  parentModalCard: document.getElementById("parentModalCard"),
   closeParentModalBtn: document.getElementById("closeParentModalBtn"),
   parentModalSubtitle: document.getElementById("parentModalSubtitle"),
   parentLoginView: document.getElementById("parentLoginView"),
@@ -114,6 +116,9 @@ function clearLocalAuditLogs() {
 // ============================================================================
 
 function openParentModal() {
+  if (typeof callbacks.onOpenModal === "function") {
+    callbacks.onOpenModal();
+  }
   els.parentModal.classList.remove("hidden");
   els.pinError.classList.add("hidden");
   els.pinError.textContent = "";
@@ -143,6 +148,7 @@ function lockAndCloseModal() {
 }
 
 function showLoginView() {
+  els.parentModalCard.classList.add("is-login");
   els.parentModalSubtitle.textContent = "Enter your Parent PIN to manage safety rules and view chat logs.";
   els.parentLoginView.classList.remove("hidden");
   els.parentDashboardView.classList.add("hidden");
@@ -150,6 +156,7 @@ function showLoginView() {
 }
 
 function showDashboardView() {
+  els.parentModalCard.classList.remove("is-login");
   els.parentModalSubtitle.textContent = "Changes are signed and enforced server-side.";
   els.parentLoginView.classList.add("hidden");
   els.parentDashboardView.classList.remove("hidden");

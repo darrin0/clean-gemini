@@ -6,6 +6,7 @@
 import { initParentControls, getSignedSettingsToken, getDeviceLabel, recordLocalAuditEntry } from "./parent.js";
 
 const DAILY_COUNT_KEY = "clean_gemini_daily_count_v1";
+const LOW_INQUIRY_THRESHOLD = 10;
 const FORBIDDEN_TAGS = new Set([
   "IMG",
   "PICTURE",
@@ -22,6 +23,8 @@ const FORBIDDEN_TAGS = new Set([
 const state = {
   history: [], // [{ role: "user" | "model", text: string }]
   sending: false,
+  lowLimitToastShownForDate: "",
+  outLimitToastShownForDate: "",
   config: {
     geminiConfigured: true,
     parentPinConfigured: false,
@@ -37,8 +40,12 @@ const state = {
 };
 
 const els = {
+  menuWrapper: document.getElementById("menuWrapper"),
+  menuBtn: document.getElementById("menuBtn"),
+  appMenu: document.getElementById("appMenu"),
   ageModeBadge: document.getElementById("ageModeBadge"),
   limitBadge: document.getElementById("limitBadge"),
+  limitMenuRow: document.getElementById("limitMenuRow"),
   noticeBanner: document.getElementById("noticeBanner"),
   welcomePanel: document.getElementById("welcomePanel"),
   messagesList: document.getElementById("messagesList"),
@@ -47,6 +54,7 @@ const els = {
   chatForm: document.getElementById("chatForm"),
   promptInput: document.getElementById("promptInput"),
   sendBtn: document.getElementById("sendBtn"),
+  composerMeta: document.getElementById("composerMeta"),
   charCount: document.getElementById("charCount"),
   newChatBtn: document.getElementById("newChatBtn"),
   toast: document.getElementById("toast"),
@@ -54,13 +62,32 @@ const els = {
 
 let toastTimer = null;
 
-function showToast(message) {
+function showToast(message, durationMs = 4500) {
   els.toast.textContent = message;
   els.toast.classList.remove("hidden");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     els.toast.classList.add("hidden");
-  }, 4000);
+  }, durationMs);
+}
+
+// ============================================================================
+// Header Dropdown Menu
+// ============================================================================
+
+export function closeAppMenu() {
+  els.appMenu.classList.add("hidden");
+  els.menuBtn.setAttribute("aria-expanded", "false");
+}
+
+function toggleAppMenu() {
+  const isOpen = !els.appMenu.classList.contains("hidden");
+  if (isOpen) {
+    closeAppMenu();
+  } else {
+    els.appMenu.classList.remove("hidden");
+    els.menuBtn.setAttribute("aria-expanded", "true");
+  }
 }
 
 // ============================================================================
@@ -92,7 +119,7 @@ function installDomMediaBlocker() {
 }
 
 // ============================================================================
-// Daily Message Counter (local device counter)
+// Daily Inquiry Counter (local device counter)
 // ============================================================================
 
 function getTodayKey() {
@@ -138,11 +165,9 @@ function isLocallyInQuietHours() {
 
 // ============================================================================
 // Safe Plain-Text DOM Renderer (NEVER uses innerHTML)
-// Supports paragraphs, bullet/numbered lists, **bold**, and `inline code`
 // ============================================================================
 
 function appendInlineFormatted(parent, text) {
-  // Strip any leftover markdown image syntax just in case
   const safeText = String(text || "").replace(/!\[[^\]]*\]\([^)]*\)/g, "[image removed]");
   const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
   let lastIndex = 0;
@@ -236,6 +261,7 @@ function renderSafeFormattedText(container, rawText) {
 function addMessageToUI({ role, text, blocked = false, badgeLabel = "" }) {
   els.welcomePanel.classList.add("hidden");
   els.messagesList.classList.remove("hidden");
+  els.chatMain.classList.remove("is-empty");
 
   const row = document.createElement("div");
   row.className = `message-row ${role}${blocked ? " blocked" : ""}`;
@@ -290,34 +316,61 @@ function addTypingIndicator() {
 }
 
 // ============================================================================
-// Config Loading & UI Status Updates
+// Config Loading, Menu Status & Inquiry Threshold Notices
 // ============================================================================
 
-function updateStatusUI() {
+function updateStatusUI({ justIncremented = false } = {}) {
+  // Update status inside Menu
   els.ageModeBadge.textContent =
     state.config.agePreset === "tween_10_13" ? "Tweens Mode (10–13)" : "Strict Kids Mode (<10)";
 
   const limit = Number(state.config.dailyMessageLimit || 0);
+  const used = getDailyMessageCount();
+  const remaining = limit > 0 ? Math.max(0, limit - used) : null;
+  const today = getTodayKey();
+
   if (limit > 0) {
-    const used = getDailyMessageCount();
-    const remaining = Math.max(0, limit - used);
-    els.limitBadge.textContent = `${remaining}/${limit} left today`;
-    els.limitBadge.classList.remove("hidden");
+    els.limitBadge.textContent = `${remaining} / ${limit} left`;
+    els.limitMenuRow.classList.remove("hidden");
   } else {
-    els.limitBadge.classList.add("hidden");
+    els.limitBadge.textContent = "Unlimited";
+    els.limitMenuRow.classList.remove("hidden");
   }
 
-  // Banner checks
+  const isOut = limit > 0 && remaining === 0;
+  const isLow = limit > 0 && remaining > 0 && remaining <= LOW_INQUIRY_THRESHOLD;
+  const isQuiet = isLocallyInQuietHours();
+
+  // Disable input when out of daily inquiries or in quiet hours
+  const shouldLockComposer = !state.config.geminiConfigured || isOut || isQuiet;
+  els.promptInput.disabled = shouldLockComposer;
+  els.sendBtn.disabled = state.sending || shouldLockComposer;
+
+  els.noticeBanner.classList.remove("is-limit-out");
+
   if (!state.config.geminiConfigured) {
     els.noticeBanner.textContent =
       "Setup needed: A parent needs to add GEMINI_API_KEY in Cloudflare Worker Secrets before chatting.";
     els.noticeBanner.classList.remove("hidden");
-  } else if (isLocallyInQuietHours()) {
+  } else if (isQuiet) {
     els.noticeBanner.textContent = `Quiet Hours active (${state.config.quietStart} to ${state.config.quietEnd}). Chat is paused until morning.`;
     els.noticeBanner.classList.remove("hidden");
-  } else if (limit > 0 && getDailyMessageCount() >= limit) {
-    els.noticeBanner.textContent = `Daily chat limit reached (${limit} messages today). Great job learning — come back tomorrow!`;
+  } else if (isOut) {
+    els.noticeBanner.textContent = `You're out of inquiries for today (${limit} of ${limit} used). Great job learning — come back tomorrow for more!`;
+    els.noticeBanner.classList.add("is-limit-out");
     els.noticeBanner.classList.remove("hidden");
+    if (justIncremented && state.outLimitToastShownForDate !== today) {
+      state.outLimitToastShownForDate = today;
+      showToast(`You're out of inquiries for today (${limit}/${limit} used). Come back tomorrow!`, 6000);
+    }
+  } else if (isLow) {
+    const noun = remaining === 1 ? "inquiry" : "inquiries";
+    els.noticeBanner.textContent = `Heads up! You only have ${remaining} ${noun} left for today.`;
+    els.noticeBanner.classList.remove("hidden");
+    if (justIncremented && remaining === LOW_INQUIRY_THRESHOLD && state.lowLimitToastShownForDate !== today) {
+      state.lowLimitToastShownForDate = today;
+      showToast(`Heads up! You've used ${used} of ${limit} inquiries — only ${LOW_INQUIRY_THRESHOLD} left today.`, 6000);
+    }
   } else {
     els.noticeBanner.classList.add("hidden");
   }
@@ -334,7 +387,7 @@ export async function refreshAppConfig() {
       updateStatusUI();
     }
   } catch {
-    // Keep defaults if offline
+    updateStatusUI();
   }
 }
 
@@ -348,7 +401,7 @@ async function sendMessage(rawText) {
 
   const limit = Number(state.config.dailyMessageLimit || 0);
   if (limit > 0 && getDailyMessageCount() >= limit) {
-    showToast(`You've reached your daily limit of ${limit} messages. Come back tomorrow!`);
+    showToast(`You're out of inquiries for today (${limit}/${limit} used). Come back tomorrow!`, 5500);
     updateStatusUI();
     return;
   }
@@ -359,10 +412,11 @@ async function sendMessage(rawText) {
     return;
   }
 
+  closeAppMenu();
   state.sending = true;
   els.sendBtn.disabled = true;
   els.promptInput.value = "";
-  autoResizeTextarea();
+  resetTextareaSize();
   updateCharCount();
 
   addMessageToUI({ role: "user", text: prompt });
@@ -407,7 +461,7 @@ async function sendMessage(rawText) {
       badgeLabel: isBlocked ? data.categoryLabel || "Kid-Safe Filter" : "",
     });
 
-    // Only append safe non-blocked turns to conversation context
+    let incremented = false;
     if (!isBlocked) {
       state.history.push({ role: "user", text: prompt });
       state.history.push({ role: "model", text: reply });
@@ -415,9 +469,9 @@ async function sendMessage(rawText) {
         state.history = state.history.slice(-16);
       }
       incrementDailyMessageCount();
+      incremented = true;
     }
 
-    // Record in local parent audit log (always available even without D1)
     recordLocalAuditEntry({
       id: data.auditId || `local-${Date.now()}`,
       created_at: new Date().toISOString(),
@@ -431,7 +485,7 @@ async function sendMessage(rawText) {
       age_preset: state.config.agePreset,
     });
 
-    updateStatusUI();
+    updateStatusUI({ justIncremented: incremented });
   } catch {
     typingRow.remove();
     addMessageToUI({
@@ -442,26 +496,45 @@ async function sendMessage(rawText) {
     });
   } finally {
     state.sending = false;
-    els.sendBtn.disabled = false;
-    els.promptInput.focus();
+    updateStatusUI();
+    if (!els.promptInput.disabled) {
+      els.promptInput.focus();
+    }
   }
+}
+
+// ============================================================================
+// Textarea Auto-Resize (border-box safe — no unwanted single-line scrollbar)
+// ============================================================================
+
+function resetTextareaSize() {
+  els.promptInput.style.height = "";
+  els.promptInput.style.overflowY = "hidden";
+}
+
+function autoResizeTextarea() {
+  if (!els.promptInput.value) {
+    resetTextareaSize();
+    return;
+  }
+  els.promptInput.style.height = "auto";
+  const borderHeight = els.promptInput.offsetHeight - els.promptInput.clientHeight;
+  const targetHeight = Math.max(48, Math.min(els.promptInput.scrollHeight + borderHeight, 150));
+  els.promptInput.style.height = `${targetHeight}px`;
+  els.promptInput.style.overflowY = els.promptInput.scrollHeight + borderHeight > 150 ? "auto" : "hidden";
+}
+
+function updateCharCount() {
+  const len = els.promptInput.value.length;
+  els.charCount.textContent = `${len} / 1200`;
+  els.composerMeta.classList.toggle("hidden", len === 0);
 }
 
 // ============================================================================
 // Input Guardrails: Block Image Paste & Drag-and-Drop
 // ============================================================================
 
-function autoResizeTextarea() {
-  els.promptInput.style.height = "auto";
-  els.promptInput.style.height = `${Math.min(els.promptInput.scrollHeight, 150)}px`;
-}
-
-function updateCharCount() {
-  els.charCount.textContent = `${els.promptInput.value.length} / 1200`;
-}
-
 function installInputGuards() {
-  // Block pasting images or files anywhere in the app
   document.addEventListener("paste", (event) => {
     const items = event.clipboardData?.items;
     if (!items) return;
@@ -474,7 +547,6 @@ function installInputGuards() {
     }
   });
 
-  // Block dragging/dropping images or files onto the window
   ["dragenter", "dragover", "drop"].forEach((evtName) => {
     window.addEventListener(evtName, (event) => {
       event.preventDefault();
@@ -493,10 +565,27 @@ function init() {
   installDomMediaBlocker();
   installInputGuards();
 
-  // Register Service Worker for PWA & Layer-5 media blocking
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
+
+  // Dropdown Menu handlers
+  els.menuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleAppMenu();
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!els.menuWrapper.contains(event.target)) {
+      closeAppMenu();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeAppMenu();
+    }
+  });
 
   // Starter prompt buttons
   els.starterGrid.addEventListener("click", (event) => {
@@ -527,19 +616,28 @@ function init() {
 
   // New Chat button
   els.newChatBtn.addEventListener("click", () => {
+    closeAppMenu();
     state.history = [];
     els.messagesList.replaceChildren();
     els.messagesList.classList.add("hidden");
     els.welcomePanel.classList.remove("hidden");
-    els.promptInput.focus();
+    els.chatMain.classList.add("is-empty");
+    els.promptInput.value = "";
+    resetTextareaSize();
+    updateCharCount();
+    if (!els.promptInput.disabled) {
+      els.promptInput.focus();
+    }
   });
 
   // Initialize Parent Controls module
   initParentControls({
     getAppConfig: () => state.config,
     onSettingsSaved: () => refreshAppConfig(),
+    onOpenModal: () => closeAppMenu(),
   });
 
+  updateStatusUI();
   refreshAppConfig();
 }
 
