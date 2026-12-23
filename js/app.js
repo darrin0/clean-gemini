@@ -67,6 +67,16 @@ const els = {
 
 let toastTimer = null;
 let deferredInstallPrompt = null;
+let onInstallPromptReady = null;
+
+// Capture beforeinstallprompt immediately at module top-level so it is never missed
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  if (typeof onInstallPromptReady === "function") {
+    onInstallPromptReady();
+  }
+});
 
 function showToast(message, durationMs = 4500) {
   els.toast.textContent = message;
@@ -630,46 +640,69 @@ function init() {
     window.navigator.standalone === true;
   const requestedInstall = new URLSearchParams(window.location.search).get("install") === "1";
 
+  const getCleanAiInstallHint = () => {
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      return 'To install Clean AI on iPhone/iPad: tap Share (↑) in Safari, then tap "Add to Home Screen".';
+    }
+    if (/Android/i.test(ua)) {
+      return 'To install Clean AI: tap the menu (⋮) → "Install app". If opened from Clean Suite app, tap ⋮ → "Open in Chrome" first.';
+    }
+    return 'To install Clean AI: click the Install icon in your browser address bar, or open menu (⋮) → "Install Clean AI".';
+  };
+
   const showInstallBanner = (canPrompt) => {
     if (isStandalone || !els.installBanner || !els.installBannerText || !els.installBannerBtn) return;
-    if (canPrompt) {
+    if (canPrompt && deferredInstallPrompt) {
       els.installBannerText.textContent = "Install Clean AI to your home screen for standalone app mode.";
       els.installBannerBtn.classList.remove("hidden");
     } else {
-      els.installBannerText.textContent =
-        "To install Clean AI, open your browser menu (⋮ or Share) and tap Install App / Add to Home Screen.";
+      els.installBannerText.textContent = getCleanAiInstallHint();
       els.installBannerBtn.classList.add("hidden");
     }
     els.installBanner.classList.remove("hidden");
   };
 
+  // Always show "Install Clean AI" in Menu when not already running as an installed standalone app
+  if (els.installAppBtn && !isStandalone) {
+    els.installAppBtn.classList.remove("hidden");
+  }
+
   const triggerInstallPrompt = async () => {
     closeAppMenu();
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
+    if (!deferredInstallPrompt) {
+      showInstallBanner(false);
+      return;
+    }
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    promptEvent.prompt();
     try {
-      const choice = await deferredInstallPrompt.userChoice;
+      const choice = await promptEvent.userChoice;
       if (choice?.outcome === "accepted") {
         if (els.installAppBtn) els.installAppBtn.classList.add("hidden");
         if (els.installBanner) els.installBanner.classList.add("hidden");
+        return;
       }
     } catch {
       // ignore prompt cancellation
     }
-    deferredInstallPrompt = null;
+    showInstallBanner(false);
   };
 
-  // Capture browser PWA install prompt so user can install in 1 click from Menu or Install banner
-  window.addEventListener("beforeinstallprompt", (event) => {
-    event.preventDefault();
-    deferredInstallPrompt = event;
-    if (els.installAppBtn) {
+  onInstallPromptReady = () => {
+    if (els.installAppBtn && !isStandalone) {
       els.installAppBtn.classList.remove("hidden");
     }
-    if (requestedInstall) {
+    if (requestedInstall || (els.installBanner && !els.installBanner.classList.contains("hidden"))) {
       showInstallBanner(true);
     }
-  });
+  };
+
+  // If beforeinstallprompt already fired before init(), immediately reflect it
+  if (deferredInstallPrompt) {
+    onInstallPromptReady();
+  }
 
   window.addEventListener("appinstalled", () => {
     deferredInstallPrompt = null;
@@ -698,7 +731,7 @@ function init() {
       if (els.installBanner && els.installBanner.classList.contains("hidden")) {
         showInstallBanner(Boolean(deferredInstallPrompt));
       }
-    }, 650);
+    }, 1500);
   }
 
   // Dropdown Menu handlers
