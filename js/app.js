@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean AI (Clean Suite) — Kid-Safe Text-Only Frontend Controller
+// Clean AI (Clean Studio) — Kid-Safe Text-Only Frontend Controller
 // Strictly DOM-based text rendering (zero innerHTML, zero images, MutationObserver)
 // ============================================================================
 
@@ -646,7 +646,7 @@ function init() {
       return 'To install Clean AI on iPhone/iPad: tap Share (↑) in Safari, then tap "Add to Home Screen".';
     }
     if (/Android/i.test(ua)) {
-      return 'To install Clean AI: tap the menu (⋮) → "Install app". If opened from Clean Suite app, tap ⋮ → "Open in Chrome" first.';
+      return 'To install Clean AI: tap the menu (⋮) → "Install app". If opened from Clean Studio app, tap ⋮ → "Open in Chrome" first.';
     }
     return 'To install Clean AI: click the Install icon in your browser address bar, or open menu (⋮) → "Install Clean AI".';
   };

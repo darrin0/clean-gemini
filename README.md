@@ -1,14 +1,14 @@
-# Clean AI (Part of Clean Suite)
+# Clean AI (Part of Clean Studio)
 
-A **strictly text-only, kid-safe AI learning assistant** hosted on **Cloudflare Workers** and built with the Gemini API. Part of the **Clean Suite** family of zero-media, family-safe apps alongside **Clean Music** and **Clean Browser**.
+A **strictly text-only, kid-safe AI learning assistant** hosted on **Cloudflare Workers** and built with the Gemini API. Part of the **Clean Studio** family of zero-media, family-safe apps alongside **Clean Music** and **Clean Browser**.
 
 ---
 
-## Clean Suite Brand Family
+## Clean Studio Brand Family
 
 | App | Monogram | Color | Purpose |
 |---|---|---|---|
-| **Clean Suite** | `CS` | Slate `#0f172a` | Shared launcher hub & installable suite PWA |
+| **Clean Studio** | `CS` | Slate `#0f172a` | Shared launcher hub & installable suite PWA |
 | **Clean AI** | `CA` | Deep Violet `#6d28d9` | Text-only, kid-safe AI assistant (this repo) |
 | **Clean Music** | `CM` | Emerald `#15803d` | Audio-only Spotify & clean podcasts (zero album art) |
 | **Clean Browser** | `CB` | Royal Blue `#1d4ed8` | Zero-media, ad-stripped, profanity-blocked browser |

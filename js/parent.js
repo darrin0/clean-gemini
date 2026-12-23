@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean AI (Clean Suite) — PIN-Locked Parent Dashboard & Audit Log Module
+// Clean AI (Clean Studio) — PIN-Locked Parent Dashboard & Audit Log Module
 // Zero innerHTML, in-memory-only session token, tamper-proof signed settings
 // ============================================================================
 

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Clean AI — Clean Suite",
+  "name": "Clean AI — Clean Studio",
   "short_name": "Clean AI",
-  "description": "Strictly text-only, kid-safe AI learning assistant with zero images and parental controls. Part of Clean Suite.",
+  "description": "Strictly text-only, kid-safe AI learning assistant with zero images and parental controls. Part of Clean Studio.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

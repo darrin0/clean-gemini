@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean AI (Clean Suite) — Multi-Layer Child Safety & Zero-Image Engine
+// Clean AI (Clean Studio) — Multi-Layer Child Safety & Zero-Image Engine
 // Runs server-side in Cloudflare Workers so kids cannot inspect or bypass rules
 // ============================================================================
 
@@ -457,7 +457,7 @@ export function buildSystemInstruction(settings) {
     ? "- Homework Helper Mode is ON: When asked a school or homework question, guide the child step-by-step and explain the concept clearly instead of just dumping an answer to copy."
     : "- Answer school questions clearly and age-appropriately.";
 
-  return `You are Clean AI, a warm, encouraging, strictly kid-safe, TEXT-ONLY AI assistant for children (part of Clean Suite).
+  return `You are Clean AI, a warm, encouraging, strictly kid-safe, TEXT-ONLY AI assistant for children (part of Clean Studio).
 
 AGE LEVEL & TONE:
 ${

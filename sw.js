@@ -1,10 +1,10 @@
 // ============================================================================
-// Clean AI (Clean Suite) — Service Worker
+// Clean AI (Clean Studio) — Service Worker
 // Caches text-only app shell + static PWA launcher icons, and blocks ALL other
 // image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-ai-v10";
+const CACHE_NAME = "clean-ai-v11";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

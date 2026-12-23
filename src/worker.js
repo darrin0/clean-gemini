@@ -1,5 +1,5 @@
 // ============================================================================
-// Clean AI (Clean Suite) — Cloudflare Worker Backend
+// Clean AI (Clean Studio) — Cloudflare Worker Backend
 // Enforces zero-image CSP headers, server-side child safety, hidden Gemini API
 // key, Parent PIN verification (Web Crypto), signed settings, and optional D1
 // ============================================================================
