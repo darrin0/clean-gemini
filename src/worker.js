@@ -21,6 +21,7 @@ import {
   claimPairingCode,
   recordStudioActivityAndNotify,
   resolvePairedDevice,
+  submitStudioBugReport,
   unlinkDeviceWithPin,
 } from "./studio-lib.js";
 
@@ -1074,6 +1075,11 @@ export default {
 
       // API Routes
       if (pathname.startsWith("/api/")) {
+        if (pathname === "/api/bug-report" && request.method === "POST") {
+          const body = await readBoundedJson(request, 16384);
+          const result = await submitStudioBugReport(request, env, body, "ai");
+          return jsonResponse(result, result.ok ? 201 : result.status || 400);
+        }
         if (pathname === "/api/studio/pair" && request.method === "POST") {
           return await handleStudioPair(request, env);
         }
