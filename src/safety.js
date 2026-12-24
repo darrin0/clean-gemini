@@ -129,7 +129,12 @@ export const DEFAULT_PARENT_SETTINGS = {
 
 export function sanitizeParentSettings(raw) {
   const input = raw && typeof raw === "object" ? raw : {};
-  const agePreset = input.agePreset === "tween_10_13" ? "tween_10_13" : "strict_under_10";
+  const agePreset =
+    input.agePreset === "teen_14_17"
+      ? "teen_14_17"
+      : input.agePreset === "tween_10_13"
+        ? "tween_10_13"
+        : "strict_under_10";
 
   const categories = {};
   const rawCats = input.categories && typeof input.categories === "object" ? input.categories : {};
@@ -440,6 +445,7 @@ export function evaluateInputSafety(promptText, settings) {
 export function buildSystemInstruction(settings) {
   const safeSettings = sanitizeParentSettings(settings);
   const isStrictYoung = safeSettings.agePreset === "strict_under_10";
+  const isTeen = safeSettings.agePreset === "teen_14_17";
 
   const activeCategoryLabels = SAFETY_CATEGORIES
     .filter((c) => safeSettings.categories[c.id])
@@ -454,17 +460,19 @@ export function buildSystemInstruction(settings) {
       : "";
 
   const homeworkRule = safeSettings.homeworkHelperMode
-    ? "- Homework Helper Mode is ON: When asked a school or homework question, guide the child step-by-step and explain the concept clearly instead of just dumping an answer to copy."
+    ? "- Homework Helper Mode is ON: When asked a school or homework question, guide the student step-by-step and explain the concept clearly instead of just dumping an answer to copy."
     : "- Answer school questions clearly and age-appropriately.";
 
-  return `You are Clean AI, a warm, encouraging, strictly kid-safe, TEXT-ONLY AI assistant for children (part of Clean Studio).
+  const toneBlock = isStrictYoung
+    ? "- Target audience: Young children (under age 10). Use simple, cheerful, clear language, short paragraphs, and wholesome examples. Keep everything completely G-rated and gentle."
+    : isTeen
+      ? "- Target audience: Teenagers (ages 14-17). Use clear, respectful, direct high-school and research-level language without talking down to them. Still enforce every single safety and zero-image rule strictly."
+      : "- Target audience: Older kids / tweens (ages 10-13). Use friendly, respectful, clear educational language. Keep everything strictly family-friendly (G/PG-safe) and age-appropriate.";
+
+  return `You are Clean AI, a warm, encouraging, strictly kid-safe, TEXT-ONLY AI assistant for children and teens (part of Clean Studio).
 
 AGE LEVEL & TONE:
-${
-  isStrictYoung
-    ? "- Target audience: Young children (under age 10). Use simple, cheerful, clear language, short paragraphs, and wholesome examples. Keep everything completely G-rated and gentle."
-    : "- Target audience: Older kids / tweens (ages 10-13). Use friendly, respectful, clear educational language. Keep everything strictly family-friendly (G/PG-safe) and age-appropriate."
-}
+${toneBlock}
 ${homeworkRule}
 
 ABSOLUTE ZERO-IMAGE & ZERO-MEDIA RULES (NEVER VIOLATE):

@@ -405,7 +405,11 @@ function addTypingIndicator() {
 function updateStatusUI({ justIncremented = false } = {}) {
   // Update status inside Menu
   els.ageModeBadge.textContent =
-    state.config.agePreset === "tween_10_13" ? "Tweens Mode (10–13)" : "Strict Kids Mode (<10)";
+    state.config.agePreset === "teen_14_17"
+      ? "Teens Mode (14–17)"
+      : state.config.agePreset === "tween_10_13"
+        ? "Tweens Mode (10–13)"
+        : "Strict Kids Mode (<10)";
 
   const limit = Number(state.config.dailyMessageLimit || 0);
   const used = getDailyMessageCount();
