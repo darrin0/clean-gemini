@@ -105,13 +105,22 @@ function saveStoredStudioDevice(data) {
 }
 
 let toastTimer = null;
-let deferredInstallPrompt = null;
+let deferredInstallPrompt = window.__cleanInstallPrompt || null;
 let onInstallPromptReady = null;
 
-// Capture beforeinstallprompt immediately at module top-level so it is never missed
+// Capture beforeinstallprompt immediately at module top-level AND from early install-hook.js
+window.addEventListener("clean-install-ready", () => {
+  if (window.__cleanInstallPrompt) {
+    deferredInstallPrompt = window.__cleanInstallPrompt;
+    if (typeof onInstallPromptReady === "function") {
+      onInstallPromptReady();
+    }
+  }
+});
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   deferredInstallPrompt = event;
+  window.__cleanInstallPrompt = event;
   if (typeof onInstallPromptReady === "function") {
     onInstallPromptReady();
   }
@@ -723,10 +732,24 @@ function init() {
     return 'To install Clean AI: click the Install icon in your browser address bar, or open menu (⋮) → "Install Clean AI".';
   };
 
+  const isAndroid = /Android/i.test(navigator.userAgent || "");
+  const buildChromeIntentUrl = () => {
+    const target = `${window.location.origin}/?install=1`;
+    const hostAndPath = `${window.location.host}/?install=1`;
+    return `intent://${hostAndPath}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(target)};end`;
+  };
+
   const showInstallBanner = (canPrompt) => {
     if (isStandalone || !els.installBanner || !els.installBannerText || !els.installBannerBtn) return;
     if (canPrompt && deferredInstallPrompt) {
       els.installBannerText.textContent = "Install Clean AI to your home screen for standalone app mode.";
+      els.installBannerBtn.textContent = "Install Now";
+      els.installBannerBtn.dataset.mode = "prompt";
+      els.installBannerBtn.classList.remove("hidden");
+    } else if (isAndroid) {
+      els.installBannerText.textContent = getCleanAiInstallHint();
+      els.installBannerBtn.textContent = "Open in Chrome";
+      els.installBannerBtn.dataset.mode = "chrome";
       els.installBannerBtn.classList.remove("hidden");
     } else {
       els.installBannerText.textContent = getCleanAiInstallHint();
@@ -742,12 +765,17 @@ function init() {
 
   const triggerInstallPrompt = async () => {
     closeAppMenu();
+    if (els.installBannerBtn?.dataset.mode === "chrome" && !deferredInstallPrompt && isAndroid) {
+      window.location.href = buildChromeIntentUrl();
+      return;
+    }
     if (!deferredInstallPrompt) {
       showInstallBanner(false);
       return;
     }
     const promptEvent = deferredInstallPrompt;
     deferredInstallPrompt = null;
+    window.__cleanInstallPrompt = null;
     promptEvent.prompt();
     try {
       const choice = await promptEvent.userChoice;
