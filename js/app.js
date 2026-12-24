@@ -403,13 +403,27 @@ function addTypingIndicator() {
 // ============================================================================
 
 function updateStatusUI({ justIncremented = false } = {}) {
-  // Update status inside Menu
-  els.ageModeBadge.textContent =
-    state.config.agePreset === "teen_14_17"
+  // Update status inside Menu & tailor welcome heading for Adult Clean mode
+  const isAdultClean = state.config.agePreset === "adult_clean" && !state.config.paired;
+  els.ageModeBadge.textContent = isAdultClean
+    ? "Adult Mode (Clean)"
+    : state.config.agePreset === "teen_14_17"
       ? "Teens Mode (14–17)"
       : state.config.agePreset === "tween_10_13"
         ? "Tweens Mode (10–13)"
         : "Strict Kids Mode (<10)";
+
+  const welcomeHeading = els.welcomePanel?.querySelector(".welcome-heading");
+  const welcomeSubtitle = els.welcomePanel?.querySelector(".welcome-subtitle");
+  if (welcomeHeading && welcomeSubtitle) {
+    if (isAdultClean) {
+      welcomeHeading.textContent = "Clean AI — Text-Only & Distraction-Free";
+      welcomeSubtitle.textContent = "Ask anything for work, research, coding, parenting, or everyday life — zero images, always clean.";
+    } else {
+      welcomeHeading.textContent = "Hi there! What would you like to learn today?";
+      welcomeSubtitle.textContent = "Ask about science, animals, space, math, coding, or let's write a fun story together.";
+    }
+  }
 
   const limit = Number(state.config.dailyMessageLimit || 0);
   const used = getDailyMessageCount();

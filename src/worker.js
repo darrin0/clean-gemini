@@ -344,8 +344,13 @@ async function callGeminiTextOnly(env, prompt, history, settings) {
     safetySettings: GEMINI_SAFETY_SETTINGS,
     generationConfig: {
       responseModalities: ["TEXT"],
-      temperature: settings.agePreset === "strict_under_10" ? 0.55 : 0.65,
-      maxOutputTokens: 900,
+      temperature:
+        settings.agePreset === "strict_under_10"
+          ? 0.55
+          : settings.agePreset === "adult_clean"
+            ? 0.7
+            : 0.65,
+      maxOutputTokens: settings.agePreset === "adult_clean" ? 1800 : 900,
     },
   };
 
@@ -764,7 +769,9 @@ async function handleChat(request, env, ctx) {
 
   if (geminiResult.geminiBlocked) {
     const fallbackReply =
-      "I can't answer that question here because Clean AI is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
+      settings.agePreset === "adult_clean"
+        ? "Clean AI keeps core clean-content and zero-media filters active, so I can't answer that question."
+        : "I can't answer that question here because Clean AI is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),

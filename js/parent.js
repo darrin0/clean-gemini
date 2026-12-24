@@ -605,6 +605,21 @@ export function initParentControls(opts = {}) {
     }
   });
 
+  els.agePresetSelect.addEventListener("change", () => {
+    if (!currentSettings) return;
+    const val = els.agePresetSelect.value;
+    if (val === "adult_clean") {
+      els.homeworkHelperToggle.checked = false;
+      els.dailyLimitInput.value = "0";
+      const optionalIds = ["personal_info", "scary_horror", "dating_romance", "gambling_scams", "politics_mature_news"];
+      for (const id of optionalIds) {
+        if (currentSettings.categories) currentSettings.categories[id] = false;
+      }
+      renderCategories();
+      els.parentSaveStatus.textContent = "Adult Clean defaults applied — click Save Settings to confirm.";
+    }
+  });
+
   els.saveParentSettingsBtn.addEventListener("click", saveSettingsToServer);
   els.blockedOnlyFilter.addEventListener("change", loadAndRenderLogs);
   els.refreshLogsBtn.addEventListener("click", loadAndRenderLogs);
