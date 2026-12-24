@@ -733,11 +733,6 @@ function init() {
   };
 
   const isAndroid = /Android/i.test(navigator.userAgent || "");
-  const buildChromeIntentUrl = () => {
-    const target = `${window.location.origin}/?install=1`;
-    const hostAndPath = `${window.location.host}/?install=1`;
-    return `intent://${hostAndPath}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(target)};end`;
-  };
 
   const showInstallBanner = (canPrompt) => {
     if (isStandalone || !els.installBanner || !els.installBannerText || !els.installBannerBtn) return;
@@ -747,9 +742,10 @@ function init() {
       els.installBannerBtn.dataset.mode = "prompt";
       els.installBannerBtn.classList.remove("hidden");
     } else if (isAndroid) {
-      els.installBannerText.textContent = getCleanAiInstallHint();
-      els.installBannerBtn.textContent = "Open in Chrome";
-      els.installBannerBtn.dataset.mode = "chrome";
+      els.installBannerText.textContent =
+        'To install Clean AI: if you see "Open in Chrome" under ⋮ (top-right), tap it first — then tap ⋮ → "Install app".';
+      els.installBannerBtn.textContent = "Copy Link";
+      els.installBannerBtn.dataset.mode = "copy";
       els.installBannerBtn.classList.remove("hidden");
     } else {
       els.installBannerText.textContent = getCleanAiInstallHint();
@@ -765,8 +761,13 @@ function init() {
 
   const triggerInstallPrompt = async () => {
     closeAppMenu();
-    if (els.installBannerBtn?.dataset.mode === "chrome" && !deferredInstallPrompt && isAndroid) {
-      window.location.href = buildChromeIntentUrl();
+    if (els.installBannerBtn?.dataset.mode === "copy" && !deferredInstallPrompt) {
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}/?install=1`);
+        showToast("Link copied! Paste it into Chrome's address bar to install.");
+      } catch {
+        showToast("Open clean-gemini.tvstandselect.workers.dev in Chrome to install.");
+      }
       return;
     }
     if (!deferredInstallPrompt) {
@@ -827,11 +828,7 @@ function init() {
     });
   }
   if (requestedInstall && !isStandalone) {
-    setTimeout(() => {
-      if (els.installBanner && els.installBanner.classList.contains("hidden")) {
-        showInstallBanner(Boolean(deferredInstallPrompt));
-      }
-    }, 1500);
+    showInstallBanner(Boolean(deferredInstallPrompt));
   }
 
   // Dropdown Menu handlers
