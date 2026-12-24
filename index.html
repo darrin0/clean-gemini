@@ -31,6 +31,7 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="chatsBtn" aria-controls="chatsDrawerBackdrop" aria-expanded="false">Chats</button>
         <button type="button" class="btn btn-secondary" id="newChatBtn">New Chat</button>
         <div class="menu-wrapper" id="menuWrapper">
           <button
@@ -310,6 +311,24 @@
     </div>
   </div>
 
+  <!-- Saved Chats Slide-Over Drawer -->
+  <div class="drawer-backdrop hidden" id="chatsDrawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="chatsDrawerTitle">
+    <aside class="chats-drawer">
+      <header class="chats-drawer-head">
+        <h2 id="chatsDrawerTitle" class="chats-drawer-title">Saved Chats</h2>
+        <button type="button" class="btn btn-secondary btn-sm" id="closeChatsDrawerBtn">Close</button>
+      </header>
+      <div class="chats-drawer-tools">
+        <button type="button" class="btn btn-primary" id="drawerNewChatBtn">+ New Chat</button>
+        <input type="search" id="chatsSearchInput" class="text-input" placeholder="Search previous chats..." autocomplete="off" />
+      </div>
+      <div class="chats-list" id="chatsList"></div>
+      <footer class="chats-drawer-footer">
+        <button type="button" class="btn btn-danger btn-sm hidden" id="clearAllChatsBtn">Clear All Chats</button>
+      </footer>
+    </aside>
+  </div>
+
   <!-- Clean Studio Family Link Modal -->
   <div class="modal-backdrop hidden" id="familyLinkModal" role="dialog" aria-modal="true" aria-labelledby="familyLinkTitle">
     <div class="modal-card is-login">
@@ -361,7 +380,7 @@
     </div>
   </div>
 
-  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v19"></script>
+  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v20"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

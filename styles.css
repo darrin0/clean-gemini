@@ -54,6 +54,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background-color: var(--bg);
   color: var(--text);
@@ -77,11 +78,16 @@ body {
   border: 0;
 }
 
-/* Layout Shell */
+/* Layout Shell — fixed to exact visible viewport so header & composer never scroll off-screen */
 .app-shell {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  overflow: hidden;
   max-width: 920px;
   margin: 0 auto;
   background-color: var(--surface);
@@ -91,10 +97,11 @@ body {
 
 /* Clean Single-Row Header */
 .top-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 12px 18px;
   background-color: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -404,9 +411,11 @@ body {
 
 /* Main Chat Canvas */
 .chat-main {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
-  padding: 20px 18px;
+  -webkit-overflow-scrolling: touch;
+  padding: 18px;
   background-color: var(--bg);
   display: flex;
   flex-direction: column;
@@ -414,6 +423,146 @@ body {
 
 .chat-main.is-empty {
   justify-content: center;
+}
+
+/* Saved Chats Slide-Over Drawer (Gemini-style) */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: rgba(15, 23, 42, 0.5);
+  display: flex;
+  justify-content: flex-start;
+}
+
+.chats-drawer {
+  width: 320px;
+  max-width: 86vw;
+  height: 100%;
+  background-color: var(--surface);
+  border-right: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.chats-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.chats-drawer-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.chats-drawer-tools {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.chats-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chats-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.chat-item-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface-soft);
+  padding: 4px 6px 4px 10px;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.chat-item-row:hover {
+  border-color: var(--primary);
+  background-color: var(--surface);
+}
+
+.chat-item-row.is-active {
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+}
+
+.chat-item-open {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  padding: 5px 0;
+  cursor: pointer;
+}
+
+.chat-item-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-item-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.chat-item-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.chat-item-del:hover {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+.chats-drawer-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
 }
 
 /* Welcome Screen */
@@ -578,9 +727,10 @@ body {
   color: var(--text-muted);
 }
 
-/* Composer */
+/* Composer — always pinned cleanly at the bottom of the viewport */
 .composer-bar {
-  padding: 12px 18px 14px;
+  flex-shrink: 0;
+  padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px));
   background-color: var(--surface);
   border-top: 1px solid var(--border);
 }
@@ -1021,23 +1171,26 @@ body {
   }
 
   .top-bar {
-    padding: 10px 14px;
+    padding: 10px 12px;
+    gap: 6px;
   }
 
-  .brand-emblem {
-    width: 34px;
-    height: 34px;
-    font-size: 13.5px;
-    border-radius: 10px;
+  .header-actions {
+    gap: 5px;
+  }
+
+  .brand-logo {
+    width: 38px;
+    height: 38px;
   }
 
   .brand-title {
-    font-size: 17px;
+    font-size: 16px;
   }
 
   .btn {
-    padding: 7px 11px;
-    font-size: 13px;
+    padding: 6px 9px;
+    font-size: 12.5px;
   }
 
   .chat-main {
@@ -1067,7 +1220,7 @@ body {
   }
 
   .composer-bar {
-    padding: 10px 14px 12px;
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   }
 
   .send-btn {

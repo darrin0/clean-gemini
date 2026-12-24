@@ -7,6 +7,9 @@ import { initParentControls, getSignedSettingsToken, getDeviceLabel, recordLocal
 
 const DAILY_COUNT_KEY = "clean_gemini_daily_count_v1";
 const STUDIO_DEVICE_KEY = "clean_studio_device_token_v1";
+const SAVED_CHATS_KEY = "clean_ai_saved_chats_v1";
+const MAX_SAVED_CHATS = 40;
+const MAX_MESSAGES_PER_CHAT = 60;
 const LOW_INQUIRY_THRESHOLD = 10;
 const FORBIDDEN_TAGS = new Set([
   "IMG",
@@ -22,6 +25,8 @@ const FORBIDDEN_TAGS = new Set([
 ]);
 
 const state = {
+  currentChatId: null,
+  currentMessages: [], // [{ role: "user" | "assistant", text: string, blocked?: boolean, badgeLabel?: string }]
   history: [], // [{ role: "user" | "model", text: string }]
   sending: false,
   lowLimitToastShownForDate: "",
@@ -62,6 +67,13 @@ const els = {
   sendBtn: document.getElementById("sendBtn"),
   composerMeta: document.getElementById("composerMeta"),
   charCount: document.getElementById("charCount"),
+  chatsBtn: document.getElementById("chatsBtn"),
+  chatsDrawerBackdrop: document.getElementById("chatsDrawerBackdrop"),
+  closeChatsDrawerBtn: document.getElementById("closeChatsDrawerBtn"),
+  drawerNewChatBtn: document.getElementById("drawerNewChatBtn"),
+  chatsSearchInput: document.getElementById("chatsSearchInput"),
+  chatsList: document.getElementById("chatsList"),
+  clearAllChatsBtn: document.getElementById("clearAllChatsBtn"),
   newChatBtn: document.getElementById("newChatBtn"),
   installAppBtn: document.getElementById("installAppBtn"),
   installBanner: document.getElementById("installBanner"),
@@ -102,6 +114,210 @@ function saveStoredStudioDevice(data) {
       localStorage.setItem(STUDIO_DEVICE_KEY, JSON.stringify(data));
     }
   } catch {}
+}
+
+// ============================================================================
+// Saved Chats History (localStorage, Gemini-style resume & search)
+// ============================================================================
+
+function loadSavedChats() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVED_CHATS_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((c) => c && typeof c.id === "string" && Array.isArray(c.messages));
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedChats(chats) {
+  try {
+    localStorage.setItem(SAVED_CHATS_KEY, JSON.stringify((chats || []).slice(0, MAX_SAVED_CHATS)));
+  } catch {
+    // If quota exceeded, trim older chats and retry once
+    try {
+      localStorage.setItem(SAVED_CHATS_KEY, JSON.stringify((chats || []).slice(0, 15)));
+    } catch {}
+  }
+}
+
+function deriveChatTitle(messages) {
+  const firstUser = (messages || []).find((m) => m && m.role === "user" && m.text);
+  const raw = String(firstUser ? firstUser.text : "New Chat").trim().replace(/\s+/g, " ");
+  return raw.length > 56 ? `${raw.slice(0, 55)}…` : raw || "New Chat";
+}
+
+function persistCurrentChat() {
+  if (!state.currentMessages.length) return;
+  if (!state.currentChatId) {
+    state.currentChatId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+  const nowIso = new Date().toISOString();
+  const chats = loadSavedChats();
+  const existing = chats.find((c) => c.id === state.currentChatId);
+  const trimmedMessages = state.currentMessages.slice(-MAX_MESSAGES_PER_CHAT);
+  const record = {
+    id: state.currentChatId,
+    title: deriveChatTitle(trimmedMessages),
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+    messages: trimmedMessages,
+  };
+  const next = [record, ...chats.filter((c) => c.id !== state.currentChatId)].slice(0, MAX_SAVED_CHATS);
+  writeSavedChats(next);
+}
+
+function formatChatDate(isoStr) {
+  try {
+    const d = new Date(isoStr);
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  } catch {
+    return "";
+  }
+}
+
+function closeChatsDrawer() {
+  if (!els.chatsDrawerBackdrop) return;
+  els.chatsDrawerBackdrop.classList.add("hidden");
+  if (els.chatsBtn) els.chatsBtn.setAttribute("aria-expanded", "false");
+}
+
+function renderSavedChatsList() {
+  if (!els.chatsList) return;
+  const query = (els.chatsSearchInput?.value || "").trim().toLowerCase();
+  const allChats = loadSavedChats();
+  const filtered = query
+    ? allChats.filter(
+        (c) =>
+          (c.title || "").toLowerCase().includes(query) ||
+          (c.messages || []).some((m) => String(m.text || "").toLowerCase().includes(query))
+      )
+    : allChats;
+
+  els.chatsList.replaceChildren();
+  if (els.clearAllChatsBtn) {
+    els.clearAllChatsBtn.classList.toggle("hidden", allChats.length === 0);
+  }
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chats-empty";
+    empty.textContent = allChats.length === 0
+      ? "No saved chats yet. Your conversations will appear here automatically."
+      : "No saved chats match your search.";
+    els.chatsList.appendChild(empty);
+    return;
+  }
+
+  for (const chat of filtered) {
+    const row = document.createElement("div");
+    row.className = `chat-item-row${chat.id === state.currentChatId ? " is-active" : ""}`;
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "chat-item-open";
+    const titleEl = document.createElement("div");
+    titleEl.className = "chat-item-title";
+    titleEl.textContent = chat.title || "Saved Chat";
+    const metaEl = document.createElement("div");
+    metaEl.className = "chat-item-meta";
+    const turns = Math.max(1, Math.ceil((chat.messages || []).length / 2));
+    metaEl.textContent = `${turns} ${turns === 1 ? "message" : "messages"} · ${formatChatDate(chat.updatedAt || chat.createdAt)}`;
+    openBtn.append(titleEl, metaEl);
+    openBtn.addEventListener("click", () => {
+      openSavedChat(chat.id);
+      closeChatsDrawer();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "chat-item-del";
+    delBtn.textContent = "×";
+    delBtn.setAttribute("aria-label", `Delete chat ${chat.title || ""}`);
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const remaining = loadSavedChats().filter((c) => c.id !== chat.id);
+      writeSavedChats(remaining);
+      if (state.currentChatId === chat.id) {
+        startFreshChat();
+      }
+      renderSavedChatsList();
+    });
+
+    row.append(openBtn, delBtn);
+    els.chatsList.appendChild(row);
+  }
+}
+
+function openChatsDrawer() {
+  closeAppMenu();
+  if (!els.chatsDrawerBackdrop) return;
+  if (els.chatsSearchInput) els.chatsSearchInput.value = "";
+  renderSavedChatsList();
+  els.chatsDrawerBackdrop.classList.remove("hidden");
+  if (els.chatsBtn) els.chatsBtn.setAttribute("aria-expanded", "true");
+}
+
+function startFreshChat() {
+  state.currentChatId = null;
+  state.currentMessages = [];
+  state.history = [];
+  els.messagesList.replaceChildren();
+  els.messagesList.classList.add("hidden");
+  els.welcomePanel.classList.remove("hidden");
+  els.chatMain.classList.add("is-empty");
+  els.promptInput.value = "";
+  resetTextareaSize();
+  updateCharCount();
+  if (!els.promptInput.disabled) {
+    els.promptInput.focus();
+  }
+}
+
+function openSavedChat(chatId) {
+  const chats = loadSavedChats();
+  const chat = chats.find((c) => c.id === chatId);
+  if (!chat) return;
+
+  state.currentChatId = chat.id;
+  state.currentMessages = Array.isArray(chat.messages) ? chat.messages.slice() : [];
+  state.history = [];
+
+  els.messagesList.replaceChildren();
+  if (state.currentMessages.length === 0) {
+    startFreshChat();
+    return;
+  }
+
+  for (let i = 0; i < state.currentMessages.length; i++) {
+    const m = state.currentMessages[i];
+    addMessageToUI({
+      role: m.role === "user" ? "user" : "assistant",
+      text: m.text || "",
+      blocked: Boolean(m.blocked),
+      badgeLabel: m.badgeLabel || "",
+      skipRecord: true,
+    });
+    // Rebuild Gemini history from non-blocked turns
+    if (m.role === "user") {
+      const next = state.currentMessages[i + 1];
+      if (next && next.role === "assistant" && !next.blocked) {
+        state.history.push({ role: "user", text: m.text || "" });
+        state.history.push({ role: "model", text: next.text || "" });
+      }
+    }
+  }
+  if (state.history.length > 16) {
+    state.history = state.history.slice(-16);
+  }
+  els.chatMain.scrollTop = els.chatMain.scrollHeight;
+  if (!els.promptInput.disabled) {
+    els.promptInput.focus();
+  }
 }
 
 let toastTimer = null;
@@ -341,7 +557,7 @@ function renderSafeFormattedText(container, rawText) {
   flushList();
 }
 
-function addMessageToUI({ role, text, blocked = false, badgeLabel = "" }) {
+function addMessageToUI({ role, text, blocked = false, badgeLabel = "", skipRecord = false }) {
   els.welcomePanel.classList.add("hidden");
   els.messagesList.classList.remove("hidden");
   els.chatMain.classList.remove("is-empty");
@@ -374,6 +590,15 @@ function addMessageToUI({ role, text, blocked = false, badgeLabel = "" }) {
 
   row.appendChild(bubble);
   els.messagesList.appendChild(row);
+  if (!skipRecord) {
+    state.currentMessages.push({
+      role: role === "user" ? "user" : "assistant",
+      text: String(text || ""),
+      blocked: Boolean(blocked),
+      badgeLabel: String(badgeLabel || ""),
+    });
+    persistCurrentChat();
+  }
   els.chatMain.scrollTop = els.chatMain.scrollHeight;
   return row;
 }
@@ -864,8 +1089,39 @@ function init() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeAppMenu();
+      closeChatsDrawer();
     }
   });
+
+  // Saved Chats Drawer handlers
+  if (els.chatsBtn) {
+    els.chatsBtn.addEventListener("click", openChatsDrawer);
+  }
+  if (els.closeChatsDrawerBtn) {
+    els.closeChatsDrawerBtn.addEventListener("click", closeChatsDrawer);
+  }
+  if (els.chatsDrawerBackdrop) {
+    els.chatsDrawerBackdrop.addEventListener("click", (event) => {
+      if (event.target === els.chatsDrawerBackdrop) closeChatsDrawer();
+    });
+  }
+  if (els.drawerNewChatBtn) {
+    els.drawerNewChatBtn.addEventListener("click", () => {
+      closeChatsDrawer();
+      startFreshChat();
+    });
+  }
+  if (els.chatsSearchInput) {
+    els.chatsSearchInput.addEventListener("input", renderSavedChatsList);
+  }
+  if (els.clearAllChatsBtn) {
+    els.clearAllChatsBtn.addEventListener("click", () => {
+      if (!window.confirm("Delete all saved chats on this device?")) return;
+      writeSavedChats([]);
+      startFreshChat();
+      renderSavedChatsList();
+    });
+  }
 
   // Starter prompt buttons
   els.starterGrid.addEventListener("click", (event) => {
@@ -897,17 +1153,7 @@ function init() {
   // New Chat button
   els.newChatBtn.addEventListener("click", () => {
     closeAppMenu();
-    state.history = [];
-    els.messagesList.replaceChildren();
-    els.messagesList.classList.add("hidden");
-    els.welcomePanel.classList.remove("hidden");
-    els.chatMain.classList.add("is-empty");
-    els.promptInput.value = "";
-    resetTextareaSize();
-    updateCharCount();
-    if (!els.promptInput.disabled) {
-      els.promptInput.focus();
-    }
+    startFreshChat();
   });
 
   // Initialize Parent Controls module
