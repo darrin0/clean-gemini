@@ -6,6 +6,7 @@
 import { initParentControls, getSignedSettingsToken, getDeviceLabel, recordLocalAuditEntry } from "./parent.js";
 
 const DAILY_COUNT_KEY = "clean_gemini_daily_count_v1";
+const STUDIO_DEVICE_KEY = "clean_studio_device_token_v1";
 const LOW_INQUIRY_THRESHOLD = 10;
 const FORBIDDEN_TAGS = new Set([
   "IMG",
@@ -29,6 +30,11 @@ const state = {
     geminiConfigured: true,
     parentPinConfigured: false,
     d1Enabled: false,
+    paired: false,
+    childName: "",
+    familyName: "",
+    paused: false,
+    aiEnabled: true,
     agePreset: "strict_under_10",
     dailyMessageLimit: 40,
     quietHoursEnabled: false,
@@ -63,7 +69,40 @@ const els = {
   installBannerBtn: document.getElementById("installBannerBtn"),
   dismissInstallBannerBtn: document.getElementById("dismissInstallBannerBtn"),
   toast: document.getElementById("toast"),
+  familyLinkBtn: document.getElementById("familyLinkBtn"),
+  familyLinkMenuLabel: document.getElementById("familyLinkMenuLabel"),
+  familyLinkMenuHint: document.getElementById("familyLinkMenuHint"),
+  familyLinkModal: document.getElementById("familyLinkModal"),
+  closeFamilyLinkBtn: document.getElementById("closeFamilyLinkBtn"),
+  familyLinkPairView: document.getElementById("familyLinkPairView"),
+  familyLinkLinkedView: document.getElementById("familyLinkLinkedView"),
+  familyPairForm: document.getElementById("familyPairForm"),
+  familyPairCodeInput: document.getElementById("familyPairCodeInput"),
+  familyDeviceLabelInput: document.getElementById("familyDeviceLabelInput"),
+  familyPairError: document.getElementById("familyPairError"),
+  familyLinkedStatusText: document.getElementById("familyLinkedStatusText"),
+  familyUnlinkForm: document.getElementById("familyUnlinkForm"),
+  familyUnlinkPinInput: document.getElementById("familyUnlinkPinInput"),
+  familyUnlinkError: document.getElementById("familyUnlinkError"),
 };
+
+function getStoredStudioDevice() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STUDIO_DEVICE_KEY) || "null");
+    if (raw && typeof raw.token === "string" && raw.token) return raw;
+  } catch {}
+  return null;
+}
+
+function saveStoredStudioDevice(data) {
+  try {
+    if (!data) {
+      localStorage.removeItem(STUDIO_DEVICE_KEY);
+    } else {
+      localStorage.setItem(STUDIO_DEVICE_KEY, JSON.stringify(data));
+    }
+  } catch {}
+}
 
 let toastTimer = null;
 let deferredInstallPrompt = null;
@@ -375,9 +414,25 @@ function updateStatusUI({ justIncremented = false } = {}) {
   const isOut = limit > 0 && remaining === 0;
   const isLow = limit > 0 && remaining > 0 && remaining <= LOW_INQUIRY_THRESHOLD;
   const isQuiet = isLocallyInQuietHours();
+  const isPaused = Boolean(state.config.paused) || state.config.aiEnabled === false;
 
-  // Disable input when out of daily inquiries or in quiet hours
-  const shouldLockComposer = !state.config.geminiConfigured || isOut || isQuiet;
+  // Update Family Link menu badge
+  const storedDev = getStoredStudioDevice();
+  if (els.familyLinkMenuLabel && els.familyLinkMenuHint) {
+    if (state.config.paired && state.config.childName) {
+      els.familyLinkMenuLabel.textContent = `Linked: ${state.config.childName}`;
+      els.familyLinkMenuHint.textContent = "Active";
+    } else if (storedDev?.childName) {
+      els.familyLinkMenuLabel.textContent = `Linked: ${storedDev.childName}`;
+      els.familyLinkMenuHint.textContent = "Syncing";
+    } else {
+      els.familyLinkMenuLabel.textContent = "Link Child Device";
+      els.familyLinkMenuHint.textContent = "Family";
+    }
+  }
+
+  // Disable input when paused, out of daily inquiries, or in quiet hours
+  const shouldLockComposer = !state.config.geminiConfigured || isPaused || isOut || isQuiet;
   els.promptInput.disabled = shouldLockComposer;
   els.sendBtn.disabled = state.sending || shouldLockComposer;
 
@@ -386,6 +441,12 @@ function updateStatusUI({ justIncremented = false } = {}) {
   if (!state.config.geminiConfigured) {
     els.noticeBanner.textContent =
       "Setup needed: A parent needs to add GEMINI_API_KEY in Cloudflare Worker Secrets before chatting.";
+    els.noticeBanner.classList.remove("hidden");
+  } else if (isPaused) {
+    els.noticeBanner.textContent = state.config.paused
+      ? `Clean AI is paused by your parent in Clean Studio (${state.config.childName || "Family Profile"}).`
+      : "Clean AI is currently turned off for this child profile in Clean Studio Parent Portal.";
+    els.noticeBanner.classList.add("is-limit-out");
     els.noticeBanner.classList.remove("hidden");
   } else if (isQuiet) {
     els.noticeBanner.textContent = `Quiet Hours active (${state.config.quietStart} to ${state.config.quietEnd}). Chat is paused until morning.`;
@@ -424,7 +485,10 @@ function syncDailyMessageCount(serverUsed) {
 export async function refreshAppConfig() {
   try {
     const token = getSignedSettingsToken();
-    const headers = token ? { "X-Parent-Settings-Token": token } : {};
+    const studioDev = getStoredStudioDevice();
+    const headers = {};
+    if (token) headers["X-Parent-Settings-Token"] = token;
+    if (studioDev?.token) headers["X-Studio-Device-Token"] = studioDev.token;
     const tzOffset = new Date().getTimezoneOffset();
     const res = await fetch(`/api/config?tzOffset=${encodeURIComponent(tzOffset)}`, {
       headers,
@@ -432,7 +496,14 @@ export async function refreshAppConfig() {
     });
     if (res.ok) {
       const data = await res.json();
+      if (data.studioRevoked && studioDev) {
+        saveStoredStudioDevice(null);
+        showToast("This device was unlinked from Clean Studio by a parent.");
+      }
       state.config = { ...state.config, ...data };
+      if (data.paired && studioDev && (data.childName !== studioDev.childName || data.familyName !== studioDev.familyName)) {
+        saveStoredStudioDevice({ ...studioDev, childName: data.childName, familyName: data.familyName });
+      }
       if (typeof data.dailyUsed === "number") {
         syncDailyMessageCount(data.dailyUsed);
       }
@@ -485,6 +556,7 @@ async function sendMessage(rawText) {
         message: prompt,
         history: state.history.slice(-10),
         settingsToken: getSignedSettingsToken(),
+        deviceToken: getStoredStudioDevice()?.token || "",
         clientMinutesOfDay,
         clientTzOffsetMinutes: now.getTimezoneOffset(),
         deviceLabel: getDeviceLabel(),
@@ -802,8 +874,113 @@ function init() {
     onOpenModal: () => closeAppMenu(),
   });
 
+  // Initialize Clean Studio Family Link UI + ?pair= auto-link
+  const renderFamilyLinkModal = () => {
+    const dev = getStoredStudioDevice();
+    if (els.familyPairError) els.familyPairError.classList.add("hidden");
+    if (els.familyUnlinkError) els.familyUnlinkError.classList.add("hidden");
+    if (dev?.token) {
+      els.familyLinkPairView?.classList.add("hidden");
+      els.familyLinkLinkedView?.classList.remove("hidden");
+      if (els.familyLinkedStatusText) {
+        els.familyLinkedStatusText.textContent = `Linked to ${state.config.childName || dev.childName || "Child Profile"} (${state.config.familyName || dev.familyName || "Clean Studio Family"}). Rules, limits, and alerts sync automatically from Clean Studio Parent Portal.`;
+      }
+      if (els.familyUnlinkPinInput) els.familyUnlinkPinInput.value = "";
+    } else {
+      els.familyLinkLinkedView?.classList.add("hidden");
+      els.familyLinkPairView?.classList.remove("hidden");
+      if (els.familyPairCodeInput) els.familyPairCodeInput.value = "";
+    }
+  };
+
+  const claimCode = async (code, label) => {
+    const res = await fetch("/api/studio/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, deviceLabel: label || getDeviceLabel() || "Clean AI" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not pair device.");
+    saveStoredStudioDevice({
+      token: data.deviceToken,
+      childName: data.childName,
+      familyName: data.familyName,
+    });
+    await refreshAppConfig();
+    showToast(`Linked to ${data.childName}'s Clean Studio profile!`);
+    return data;
+  };
+
+  if (els.familyLinkBtn && els.familyLinkModal) {
+    els.familyLinkBtn.addEventListener("click", () => {
+      closeAppMenu();
+      renderFamilyLinkModal();
+      els.familyLinkModal.classList.remove("hidden");
+    });
+  }
+  if (els.closeFamilyLinkBtn && els.familyLinkModal) {
+    els.closeFamilyLinkBtn.addEventListener("click", () => {
+      els.familyLinkModal.classList.add("hidden");
+    });
+  }
+  if (els.familyLinkModal) {
+    els.familyLinkModal.addEventListener("click", (e) => {
+      if (e.target === els.familyLinkModal) els.familyLinkModal.classList.add("hidden");
+    });
+  }
+  if (els.familyPairForm) {
+    els.familyPairForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (els.familyPairError) els.familyPairError.classList.add("hidden");
+      try {
+        await claimCode(els.familyPairCodeInput.value.trim(), els.familyDeviceLabelInput?.value.trim());
+        els.familyLinkModal.classList.add("hidden");
+      } catch (err) {
+        if (els.familyPairError) {
+          els.familyPairError.textContent = err.message;
+          els.familyPairError.classList.remove("hidden");
+        }
+      }
+    });
+  }
+  if (els.familyUnlinkForm) {
+    els.familyUnlinkForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (els.familyUnlinkError) els.familyUnlinkError.classList.add("hidden");
+      const dev = getStoredStudioDevice();
+      try {
+        const res = await fetch("/api/studio/unlink", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deviceToken: dev?.token || "", pin: els.familyUnlinkPinInput.value.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Incorrect Family PIN.");
+        saveStoredStudioDevice(null);
+        await refreshAppConfig();
+        els.familyLinkModal.classList.add("hidden");
+        showToast("Device unlinked from Clean Studio.");
+      } catch (err) {
+        if (els.familyUnlinkError) {
+          els.familyUnlinkError.textContent = err.message;
+          els.familyUnlinkError.classList.remove("hidden");
+        }
+      }
+    });
+  }
+
+  // Handle ?pair=123456 direct link from Parent Portal
+  const pairParam = new URLSearchParams(window.location.search).get("pair");
+  if (pairParam && /^\d{6}$/.test(pairParam)) {
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete("pair");
+    window.history.replaceState({}, "", cleanUrl.toString());
+    claimCode(pairParam, "Clean AI").catch((err) => showToast(err.message, 6000));
+  }
+
   updateStatusUI();
   refreshAppConfig();
+  setInterval(refreshAppConfig, 60000);
 }
 
 init();

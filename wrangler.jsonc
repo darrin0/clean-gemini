@@ -27,6 +27,11 @@
       "binding": "DB",
       "database_name": "clean-gemini-db",
       "database_id": "71790cf1-c357-4d3c-a244-092b1e88fcfa"
+    },
+    {
+      "binding": "STUDIO_DB",
+      "database_name": "clean-studio-db",
+      "database_id": "e1f8e240-e6eb-4025-a2aa-89fe59c51124"
     }
   ]
 }

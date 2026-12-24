@@ -79,6 +79,10 @@
               <span>Install Clean AI</span>
               <span class="menu-action-hint">PWA</span>
             </button>
+            <button type="button" class="menu-action-btn" id="familyLinkBtn" role="menuitem">
+              <span id="familyLinkMenuLabel">Link Child Device</span>
+              <span class="menu-action-hint" id="familyLinkMenuHint">Family</span>
+            </button>
             <button type="button" class="menu-action-btn" id="parentLockBtn" role="menuitem">
               <span>Parent Controls</span>
               <span class="menu-action-hint">PIN</span>
@@ -293,6 +297,57 @@
             <button type="button" class="btn btn-primary" id="saveParentSettingsBtn">Save Settings</button>
           </div>
         </footer>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Studio Family Link Modal -->
+  <div class="modal-backdrop hidden" id="familyLinkModal" role="dialog" aria-modal="true" aria-labelledby="familyLinkTitle">
+    <div class="modal-card is-login">
+      <header class="modal-header">
+        <div>
+          <h2 id="familyLinkTitle" class="modal-title">Clean Studio Family Link</h2>
+          <p class="modal-subtitle" id="familyLinkSubtitle">Connect this device to a child profile for remote rules &amp; alerts.</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="closeFamilyLinkBtn">Close</button>
+      </header>
+      <div class="modal-body">
+        <div id="familyLinkPairView">
+          <form id="familyPairForm" class="pin-form" autocomplete="off">
+            <label for="familyPairCodeInput" class="field-label">6-Digit Pairing Code</label>
+            <div class="field-hint">Generate a code in Clean Studio → Parent Portal → Pair Device.</div>
+            <input
+              type="text"
+              id="familyPairCodeInput"
+              class="text-input pin-input"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="123456"
+              required
+            />
+            <label for="familyDeviceLabelInput" class="field-label">Device Name (optional)</label>
+            <input type="text" id="familyDeviceLabelInput" class="text-input" maxlength="50" placeholder="e.g., Emma's Tablet" />
+            <div class="error-text hidden" id="familyPairError"></div>
+            <button type="submit" class="btn btn-primary" id="familyPairSubmitBtn">Link Device</button>
+          </form>
+        </div>
+        <div id="familyLinkLinkedView" class="hidden">
+          <div class="info-box" id="familyLinkedStatusText"></div>
+          <form id="familyUnlinkForm" class="pin-form" autocomplete="off">
+            <label for="familyUnlinkPinInput" class="field-label">Family Parent PIN (to unlink)</label>
+            <input
+              type="password"
+              id="familyUnlinkPinInput"
+              class="text-input pin-input"
+              inputmode="numeric"
+              maxlength="24"
+              placeholder="Enter Family PIN"
+              required
+            />
+            <div class="error-text hidden" id="familyUnlinkError"></div>
+            <button type="submit" class="btn btn-danger" id="familyUnlinkSubmitBtn">Unlink This Device</button>
+          </form>
+        </div>
       </div>
     </div>
   </div>

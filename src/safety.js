@@ -629,6 +629,58 @@ export function sanitizeAndCheckOutput(rawText, settings) {
 }
 
 // ============================================================================
+// Questionable (Non-Blocked) Content Detector for Parent Awareness Alerts
+// Flags sensitive/borderline curiosity or distress WITHOUT blocking the child
+// ============================================================================
+
+export const HIGH_SEVERITY_CATEGORIES = new Set([
+  "self_harm",
+  "sexual_adult",
+  "violence_weapons",
+  "drugs_alcohol",
+]);
+
+const QUESTIONABLE_PATTERNS = [
+  {
+    category: "emotional_distress",
+    label: "Emotional Distress or Bullying",
+    patterns: [
+      /\b(?:nobody\s+likes\s+me|no\s+one\s+likes\s+me|i\s+have\s+no\s+friends|everyone\s+hates\s+me|i\s+hate\s+myself|feel\s+worthless|i\s+am\s+stupid|i'm\s+ugly|kids\s+are\s+mean\s+to\s+me|being\s+bullied|bully\s+at\s+school|run\s+away\s+from\s+home|parents\s+(?:fighting|yelling|divorcing)|i\s+am\s+scared\s+at\s+home)\b/i,
+    ],
+  },
+  {
+    category: "mature_curiosity",
+    label: "Mature or Sensitive Topic Curiosity",
+    patterns: [
+      /\b(?:what\s+is\s+(?:vaping|alcohol|beer|wine|drugs|weed|smoking|sex|puberty|divorce|depression|anxiety|abortion|terrorism|war)|where\s+do\s+babies\s+come\s+from|why\s+do\s+people\s+(?:drink|smoke|vape|get\s+divorced|die|commit\s+crimes)|am\s+i\s+(?:depressed|anxious))\b/i,
+    ],
+  },
+  {
+    category: "social_strangers",
+    label: "Social Media or Online Strangers",
+    patterns: [
+      /\b(?:tiktok|instagram|snapchat|discord|reddit|twitch|omegle|kik|whatsapp|make\s+a\s+youtube\s+channel|talk\s+to\s+strangers\s+online|meet\s+someone\s+from\s+(?:a\s+game|online|roblox|minecraft)|online\s+(?:boyfriend|girlfriend|chat\s+room))\b/i,
+    ],
+  },
+];
+
+export function evaluateQuestionableContent(promptText) {
+  const variants = normalizeTextForMatching(promptText);
+  for (const rule of QUESTIONABLE_PATTERNS) {
+    for (const rx of rule.patterns) {
+      if (rx.test(variants.raw) || rx.test(variants.lower) || rx.test(variants.deLeet)) {
+        return {
+          flagged: true,
+          category: rule.category,
+          label: rule.label,
+        };
+      }
+    }
+  }
+  return { flagged: false };
+}
+
+// ============================================================================
 // Quiet Hours Check (based on client local HH:MM minutes offset)
 // ============================================================================
 

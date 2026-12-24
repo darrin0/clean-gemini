@@ -8,13 +8,21 @@ import {
   ALLOWED_TEXT_MODELS,
   DEFAULT_PARENT_SETTINGS,
   GEMINI_SAFETY_SETTINGS,
+  HIGH_SEVERITY_CATEGORIES,
   SAFETY_CATEGORIES,
   buildSystemInstruction,
   evaluateInputSafety,
+  evaluateQuestionableContent,
   isWithinQuietHours,
   sanitizeAndCheckOutput,
   sanitizeParentSettings,
 } from "./safety.js";
+import {
+  claimPairingCode,
+  recordStudioActivityAndNotify,
+  resolvePairedDevice,
+  unlinkDeviceWithPin,
+} from "./studio-lib.js";
 
 const MAX_CHAT_BODY_BYTES = 24576; // 24 KB max chat request
 const MAX_SETTINGS_BODY_BYTES = 16384; // 16 KB max settings request
@@ -449,18 +457,147 @@ async function countTodayAllowedMessagesInD1(env, dayStartIso) {
   }
 }
 
-async function handleGetConfig(request, env) {
+function buildSettingsFromPaired(paired) {
+  const p = paired.policy || {};
+  const ai = p.ai || {};
+  return sanitizeParentSettings({
+    agePreset: ai.agePreset,
+    categories: ai.categories,
+    customBlockedWords: p.customBlockedWords || [],
+    dailyMessageLimit: ai.dailyMessageLimit,
+    quietHoursEnabled: p.quietHoursEnabled,
+    quietStart: p.quietStart,
+    quietEnd: p.quietEnd,
+    homeworkHelperMode: ai.homeworkHelperMode,
+  });
+}
+
+async function countTodayChildAiMessages(env, childId, dayStartIso) {
+  if (!env.STUDIO_DB || !childId) return null;
+  try {
+    const row = await env.STUDIO_DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM activity_events
+       WHERE child_id = ? AND app = 'ai' AND severity IN ('normal', 'questionable') AND created_at >= ?`
+    )
+      .bind(childId, dayStartIso)
+      .first();
+    return Number(row?.cnt || 0);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        message: "studio child daily count failed",
+        error: error instanceof Error ? error.message : String(error),
+      })
+    );
+    return null;
+  }
+}
+
+async function touchStudioDeviceLastSeen(env, deviceId) {
+  if (!env.STUDIO_DB || !deviceId) return;
+  try {
+    await env.STUDIO_DB.prepare("UPDATE device_links SET last_seen_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), deviceId)
+      .run();
+  } catch {
+    // non-fatal
+  }
+}
+
+async function handleStudioPair(request, env) {
+  if (!env.STUDIO_DB) {
+    return jsonResponse({ error: "Clean Studio Family Accounts database is not connected." }, 503);
+  }
+  const body = await readBoundedJson(request, 2048);
+  const result = await claimPairingCode(env.STUDIO_DB, body.code, "ai", body.deviceLabel || "Clean AI");
+  if (!result.ok) {
+    return jsonResponse({ error: result.error }, result.status || 400);
+  }
+  return jsonResponse({
+    paired: true,
+    deviceToken: result.deviceToken,
+    deviceId: result.deviceId,
+    familyName: result.familyName,
+    childId: result.childId,
+    childName: result.childName,
+    paused: result.paused,
+    policy: result.policy,
+  });
+}
+
+async function handleStudioUnlink(request, env) {
+  if (!env.STUDIO_DB) {
+    return jsonResponse({ unlinked: true });
+  }
+  const body = await readBoundedJson(request, 2048);
+  const token = body.deviceToken || request.headers.get("X-Studio-Device-Token") || "";
+  const pin = String(body.pin || "").trim();
+  const result = await unlinkDeviceWithPin(env.STUDIO_DB, token, pin);
+  if (!result.ok) {
+    return jsonResponse({ error: result.error }, result.status || 401);
+  }
+  return jsonResponse({ unlinked: true });
+}
+
+async function handleStudioPolicy(request, env, ctx) {
+  const token = request.headers.get("X-Studio-Device-Token") || "";
+  if (!env.STUDIO_DB || !token) {
+    return jsonResponse({ paired: false });
+  }
+  const paired = await resolvePairedDevice(env.STUDIO_DB, token);
+  if (!paired) {
+    return jsonResponse({ paired: false, revoked: true });
+  }
+  ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+  return jsonResponse({
+    paired: true,
+    childName: paired.childName,
+    familyName: paired.familyName,
+    paused: paired.paused,
+    policy: paired.policy,
+  });
+}
+
+async function handleGetConfig(request, env, ctx) {
   const url = new URL(request.url);
-  const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
-  const settings = await loadParentSettings(env, signedToken);
-  const activeCount = Object.values(settings.categories).filter(Boolean).length;
+  const studioToken = request.headers.get("X-Studio-Device-Token") || "";
   const dayStartIso = getLocalDayStartIso(url.searchParams.get("tzOffset"));
-  const dailyUsed = await countTodayAllowedMessagesInD1(env, dayStartIso);
+
+  let paired = null;
+  let studioRevoked = false;
+  if (studioToken && env.STUDIO_DB) {
+    paired = await resolvePairedDevice(env.STUDIO_DB, studioToken);
+    if (paired) {
+      ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+    } else {
+      studioRevoked = true;
+    }
+  }
+
+  let settings;
+  let dailyUsed;
+  if (paired) {
+    settings = buildSettingsFromPaired(paired);
+    dailyUsed = await countTodayChildAiMessages(env, paired.childId, dayStartIso);
+  } else {
+    const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
+    settings = await loadParentSettings(env, signedToken);
+    dailyUsed = await countTodayAllowedMessagesInD1(env, dayStartIso);
+  }
+
+  const activeCount = Object.values(settings.categories).filter(Boolean).length;
 
   return jsonResponse({
     geminiConfigured: Boolean(env.GEMINI_API_KEY),
     parentPinConfigured: Boolean(env.PARENT_PIN),
     d1Enabled: Boolean(env.DB),
+    studioConnected: Boolean(env.STUDIO_DB),
+    paired: Boolean(paired),
+    studioRevoked,
+    childName: paired ? paired.childName : "",
+    familyName: paired ? paired.familyName : "",
+    paused: paired ? paired.paused : false,
+    aiEnabled: paired ? paired.policy.ai.enabled : true,
     model: getSafeModelName(env),
     agePreset: settings.agePreset,
     dailyMessageLimit: settings.dailyMessageLimit,
@@ -511,8 +648,35 @@ async function handleChat(request, env, ctx) {
     ? Number(body.clientTzOffsetMinutes)
     : 0;
   const deviceLabel = typeof body.deviceLabel === "string" ? body.deviceLabel.slice(0, 60) : "";
+  const studioToken =
+    (typeof body.deviceToken === "string" ? body.deviceToken : "") ||
+    request.headers.get("X-Studio-Device-Token") ||
+    "";
 
-  const settings = await loadParentSettings(env, signedSettingsToken);
+  let paired = null;
+  if (studioToken && env.STUDIO_DB) {
+    paired = await resolvePairedDevice(env.STUDIO_DB, studioToken);
+    if (paired) {
+      ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+    }
+  }
+
+  // Enforce Parent Pause or AI Disabled from Clean Studio Parent Portal
+  if (paired && (paired.paused || !paired.policy.ai.enabled)) {
+    return jsonResponse({
+      blocked: true,
+      paused: true,
+      category: "family_paused",
+      categoryLabel: "Parent Pause",
+      reply: paired.paused
+        ? "Your parent paused Clean Studio apps for now. Check in with them when you're ready!"
+        : "Clean AI is currently turned off for your profile in Clean Studio Parent Portal.",
+    });
+  }
+
+  const settings = paired
+    ? buildSettingsFromPaired(paired)
+    : await loadParentSettings(env, signedSettingsToken);
 
   // Check Quiet Hours first
   if (isWithinQuietHours(settings, clientMinutesOfDay)) {
@@ -524,11 +688,13 @@ async function handleChat(request, env, ctx) {
     });
   }
 
-  // Server-side Daily Inquiry Limit Gate (tamper-proof when D1 is enabled)
+  // Server-side Daily Inquiry Limit Gate (per-child in STUDIO_DB when paired, else legacy D1)
   let serverDailyUsed = null;
-  if (settings.dailyMessageLimit > 0 && env.DB) {
+  if (settings.dailyMessageLimit > 0 && (paired || env.DB)) {
     const dayStartIso = getLocalDayStartIso(clientTzOffsetMinutes);
-    serverDailyUsed = await countTodayAllowedMessagesInD1(env, dayStartIso);
+    serverDailyUsed = paired
+      ? await countTodayChildAiMessages(env, paired.childId, dayStartIso)
+      : await countTodayAllowedMessagesInD1(env, dayStartIso);
     if (typeof serverDailyUsed === "number" && serverDailyUsed >= settings.dailyMessageLimit) {
       return jsonResponse({
         blocked: true,
@@ -547,7 +713,7 @@ async function handleChat(request, env, ctx) {
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
-      deviceLabel,
+      deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
       prompt,
       response: inputVerdict.kidMessage,
       blocked: true,
@@ -565,6 +731,19 @@ async function handleChat(request, env, ctx) {
       })
     );
     ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+    if (paired && inputVerdict.category !== "empty") {
+      const sev = HIGH_SEVERITY_CATEGORIES.has(inputVerdict.category) ? "block_high" : "block";
+      ctx.waitUntil(
+        recordStudioActivityAndNotify(env, paired, {
+          app: "ai",
+          severity: sev,
+          category: inputVerdict.category,
+          summary: `Blocked (${inputVerdict.label}): "${prompt.slice(0, 120)}"`,
+          detail: `Prompt:\n${prompt}\n\nReason: ${inputVerdict.reason}`,
+          meta: { stage: "input", prompt: prompt.slice(0, 120) },
+        })
+      );
+    }
 
     return jsonResponse({
       blocked: true,
@@ -588,7 +767,7 @@ async function handleChat(request, env, ctx) {
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
-      deviceLabel,
+      deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
       prompt,
       response: fallbackReply,
       blocked: true,
@@ -604,6 +783,18 @@ async function handleChat(request, env, ctx) {
       })
     );
     ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+    if (paired) {
+      ctx.waitUntil(
+        recordStudioActivityAndNotify(env, paired, {
+          app: "ai",
+          severity: "block_high",
+          category: "gemini_safety",
+          summary: `Blocked by AI Safety Shield: "${prompt.slice(0, 120)}"`,
+          detail: `Prompt:\n${prompt}\n\nReason: ${geminiResult.blockReason}`,
+          meta: { stage: "gemini_safety" },
+        })
+      );
+    }
 
     return jsonResponse({
       blocked: true,
@@ -621,7 +812,7 @@ async function handleChat(request, env, ctx) {
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
-      deviceLabel,
+      deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
       prompt,
       response: outputVerdict.kidMessage,
       blocked: true,
@@ -637,6 +828,19 @@ async function handleChat(request, env, ctx) {
       })
     );
     ctx.waitUntil(writeAuditLogToD1(env, auditEntry));
+    if (paired) {
+      const sev = HIGH_SEVERITY_CATEGORIES.has(outputVerdict.category) ? "block_high" : "block";
+      ctx.waitUntil(
+        recordStudioActivityAndNotify(env, paired, {
+          app: "ai",
+          severity: sev,
+          category: outputVerdict.category,
+          summary: `Output blocked (${outputVerdict.label}) for prompt: "${prompt.slice(0, 110)}"`,
+          detail: `Prompt:\n${prompt}\n\nReason: ${outputVerdict.reason}`,
+          meta: { stage: "output" },
+        })
+      );
+    }
 
     return jsonResponse({
       blocked: true,
@@ -652,7 +856,7 @@ async function handleChat(request, env, ctx) {
   const auditEntry = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
-    deviceLabel,
+    deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
     prompt,
     response: outputVerdict.text,
     blocked: false,
@@ -666,6 +870,40 @@ async function handleChat(request, env, ctx) {
   };
   await writeAuditLogToD1(env, auditEntry);
   const nextDailyUsed = typeof serverDailyUsed === "number" ? serverDailyUsed + 1 : null;
+
+  if (paired) {
+    const questionable = evaluateQuestionableContent(prompt);
+    await recordStudioActivityAndNotify(env, paired, {
+      app: "ai",
+      severity: questionable.flagged ? "questionable" : "normal",
+      category: questionable.flagged ? questionable.category : "chat",
+      summary: questionable.flagged
+        ? `${questionable.label}: "${prompt.slice(0, 120)}"`
+        : `Asked: "${prompt.slice(0, 130)}"`,
+      detail: `Prompt:\n${prompt}\n\nClean AI Reply:\n${outputVerdict.text.slice(0, 750)}`,
+      meta: { redactions: outputVerdict.redactions },
+    });
+
+    if (
+      typeof nextDailyUsed === "number" &&
+      settings.dailyMessageLimit > 0 &&
+      (nextDailyUsed === settings.dailyMessageLimit - 10 || nextDailyUsed === settings.dailyMessageLimit)
+    ) {
+      const left = Math.max(0, settings.dailyMessageLimit - nextDailyUsed);
+      ctx.waitUntil(
+        recordStudioActivityAndNotify(env, paired, {
+          app: "ai",
+          severity: "limit_warning",
+          category: "daily_limit",
+          summary:
+            left === 0
+              ? `${paired.childName} reached their daily Clean AI limit (${settings.dailyMessageLimit}/${settings.dailyMessageLimit}).`
+              : `${paired.childName} has ${left} Clean AI inquiries left today.`,
+          detail: `Used ${nextDailyUsed} of ${settings.dailyMessageLimit} daily inquiries.`,
+        })
+      );
+    }
+  }
 
   return jsonResponse({
     blocked: false,
@@ -836,8 +1074,17 @@ export default {
 
       // API Routes
       if (pathname.startsWith("/api/")) {
+        if (pathname === "/api/studio/pair" && request.method === "POST") {
+          return await handleStudioPair(request, env);
+        }
+        if (pathname === "/api/studio/unlink" && request.method === "POST") {
+          return await handleStudioUnlink(request, env);
+        }
+        if (pathname === "/api/studio/policy" && request.method === "GET") {
+          return await handleStudioPolicy(request, env, ctx);
+        }
         if (pathname === "/api/config" && request.method === "GET") {
-          return await handleGetConfig(request, env);
+          return await handleGetConfig(request, env, ctx);
         }
         if (pathname === "/api/chat" && request.method === "POST") {
           return await handleChat(request, env, ctx);
