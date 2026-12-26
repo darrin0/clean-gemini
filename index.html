@@ -16,6 +16,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/bug-report.css" />
+  <link rel="stylesheet" href="/parent-allowlist.css" />
   <script src="/js/install-hook.js"></script>
 </head>
 <body>
@@ -85,6 +86,10 @@
             <button type="button" class="menu-action-btn" id="familyLinkBtn" role="menuitem">
               <span id="familyLinkMenuLabel">Link Child Device</span>
               <span class="menu-action-hint" id="familyLinkMenuHint">Family</span>
+            </button>
+            <button type="button" class="menu-action-btn" id="parentSitesHelpBtn" data-open-allowlist="1" role="menuitem">
+              <span>Sites to Approve</span>
+              <span class="menu-action-hint">Setup</span>
             </button>
             <button type="button" class="menu-action-btn" id="reportBugBtn" role="menuitem">
               <span>Bug / Feature Request</span>
@@ -380,7 +385,8 @@
     </div>
   </div>
 
-  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v21"></script>
+  <script src="/parent-allowlist.js" data-allowlist-app="ai"></script>
+  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v22"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

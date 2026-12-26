@@ -876,6 +876,12 @@ async function sendMessage(rawText) {
       blocked: true,
       badgeLabel: "Offline",
     });
+    if (window.CleanStudioAllowlist && navigator.onLine) {
+      window.CleanStudioAllowlist.reportBlocked(
+        window.location.hostname || "clean-gemini.tvstandselect.workers.dev",
+        "Clean AI could not reach its server. If parental controls are on, approve clean-gemini.tvstandselect.workers.dev below."
+      );
+    }
   } finally {
     state.sending = false;
     updateStatusUI();

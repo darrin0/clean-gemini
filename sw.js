@@ -4,7 +4,7 @@
 // image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-ai-v21";
+const CACHE_NAME = "clean-ai-v22";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -12,6 +12,8 @@ const SHELL_ASSETS = [
   "/install.css",
   "/bug-report.css",
   "/bug-report.js",
+  "/parent-allowlist.css",
+  "/parent-allowlist.js",
   "/styles.css",
   "/js/install-hook.js",
   "/js/install-page.js",
