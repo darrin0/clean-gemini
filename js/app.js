@@ -900,8 +900,8 @@ async function sendMessage(rawText) {
     });
     if (window.CleanStudioAllowlist && navigator.onLine) {
       window.CleanStudioAllowlist.reportBlocked(
-        window.location.hostname || "clean-gemini.tvstandselect.workers.dev",
-        "Clean AI could not reach its server. If parental controls are on, approve clean-gemini.tvstandselect.workers.dev below."
+        window.location.hostname || "clean-ai.tvstandselect.workers.dev",
+        "Clean AI could not reach its server. If parental controls are on, approve clean-ai.tvstandselect.workers.dev below."
       );
     }
   } finally {
@@ -1037,7 +1037,7 @@ function init() {
         await navigator.clipboard.writeText(`${window.location.origin}/?install=1`);
         showToast("Link copied! Paste it into Chrome's address bar to install.");
       } catch {
-        showToast("Open clean-gemini.tvstandselect.workers.dev in Chrome to install.");
+        showToast("Open clean-ai.tvstandselect.workers.dev in Chrome to install.");
       }
       return;
     }
