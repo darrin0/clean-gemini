@@ -4,7 +4,7 @@
 // image/video/audio/embed/cross-origin fetches
 // ============================================================================
 
-const CACHE_NAME = "clean-ai-v30";
+const CACHE_NAME = "clean-ai-v31";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -25,7 +25,9 @@ const SHELL_ASSETS = [
   "/js/parent.js",
   "/manifest.json",
   "/icons/icon-192.png",
+  "/icons/icon-192-maskable.png",
   "/icons/icon-512.png",
+  "/icons/icon-512-maskable.png",
   "/icons/logo-suite.png",
   "/icons/logo-ai.png",
   "/icons/logo-music.png",
@@ -36,7 +38,9 @@ const SHELL_ASSETS = [
 // Only our static PWA launcher & brand logo icons are ever permitted; all other media is blocked
 const ALLOWED_PWA_ICONS = new Set([
   "/icons/icon-192.png",
+  "/icons/icon-192-maskable.png",
   "/icons/icon-512.png",
+  "/icons/icon-512-maskable.png",
   "/icons/logo-suite.png",
   "/icons/logo-ai.png",
   "/icons/logo-music.png",

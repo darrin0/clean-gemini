@@ -122,7 +122,9 @@ const STRICT_CSP = [
 
 const ALLOWED_PWA_ICON_PATHS = new Set([
   "/icons/icon-192.png",
+  "/icons/icon-192-maskable.png",
   "/icons/icon-512.png",
+  "/icons/icon-512-maskable.png",
   "/icons/logo-suite.png",
   "/icons/logo-ai.png",
   "/icons/logo-music.png",
