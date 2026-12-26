@@ -154,17 +154,32 @@
       <section class="messages-list hidden" id="messagesList" aria-live="polite"></section>
     </main>
 
-    <!-- Text-Only Composer -->
-    <footer class="composer-bar">
+    <!-- Text-Only Composer (with text-only file/photo/video review attachments) -->
+    <footer class="composer-bar" id="composerBar">
       <div class="toast hidden" id="toast" role="alert"></div>
+      <div class="attachments-strip hidden" id="attachmentsStrip" aria-live="polite"></div>
       <form class="composer-form" id="chatForm" autocomplete="off">
+        <input
+          type="file"
+          id="fileInput"
+          class="sr-only"
+          multiple
+          accept="image/*,video/*,audio/*,.pdf,.txt,.md,.markdown,.csv,.json,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.html,.htm,.css,.xml,.yaml,.yml,.log,.sql,.java,.c,.cpp,.h,.cs,.go,.rs,.rb,.php,.sh,.ps1"
+        />
+        <button
+          type="button"
+          class="btn btn-secondary attach-btn"
+          id="attachBtn"
+          aria-label="Attach photo, video, audio, or file"
+          title="Attach photo, video, audio, PDF, or text file (up to 3 files, 12 MB each)"
+        >+</button>
         <label class="sr-only" for="promptInput">Ask Clean AI a question</label>
         <textarea
           id="promptInput"
           class="prompt-input"
           rows="1"
           maxlength="1200"
-          placeholder="Ask a question or start a story..."
+          placeholder="Ask a question or attach a photo, video, or file..."
         ></textarea>
         <button type="submit" class="btn btn-primary send-btn" id="sendBtn">Send</button>
       </form>
@@ -389,7 +404,7 @@
   </div>
 
   <script src="/parent-allowlist.js" data-allowlist-app="ai"></script>
-  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v26"></script>
+  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v27"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

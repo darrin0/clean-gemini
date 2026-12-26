@@ -11,6 +11,11 @@ const SAVED_CHATS_KEY = "clean_ai_saved_chats_v1";
 const MAX_SAVED_CHATS = 40;
 const MAX_MESSAGES_PER_CHAT = 60;
 const LOW_INQUIRY_THRESHOLD = 10;
+const MAX_UPLOAD_ATTACHMENTS = 3;
+const MAX_SINGLE_FILE_BYTES = 12 * 1024 * 1024;
+const MAX_TOTAL_UPLOAD_BYTES = 15 * 1024 * 1024;
+const OFFICE_DOC_EXT_RE = /\.(?:docx?|xlsx?|pptx?)$/i;
+const ALLOWED_UPLOAD_EXT_RE = /\.(?:jpe?g|png|webp|gif|heic|heif|pdf|mp4|webm|mov|mpe?g|3gp|mp3|wav|ogg|m4a|aac|flac|txt|md|markdown|csv|json|js|mjs|cjs|ts|tsx|jsx|py|html?|css|xml|ya?ml|log|sql|java|c|cpp|h|cs|go|rs|rb|php|sh|ps1)$/i;
 const FORBIDDEN_TAGS = new Set([
   "IMG",
   "PICTURE",
@@ -26,8 +31,9 @@ const FORBIDDEN_TAGS = new Set([
 
 const state = {
   currentChatId: null,
-  currentMessages: [], // [{ role: "user" | "assistant", text: string, blocked?: boolean, badgeLabel?: string }]
+  currentMessages: [], // [{ role: "user" | "assistant", text: string, attachments?: Array<{name,kind,size}>, blocked?: boolean, badgeLabel?: string }]
   history: [], // [{ role: "user" | "model", text: string }]
+  pendingFiles: [], // File[] staged for review (rendered strictly as text-only chips)
   sending: false,
   lowLimitToastShownForDate: "",
   outLimitToastShownForDate: "",
@@ -62,6 +68,10 @@ const els = {
   messagesList: document.getElementById("messagesList"),
   chatMain: document.getElementById("chatMain"),
   starterGrid: document.getElementById("starterGrid"),
+  composerBar: document.getElementById("composerBar"),
+  attachmentsStrip: document.getElementById("attachmentsStrip"),
+  fileInput: document.getElementById("fileInput"),
+  attachBtn: document.getElementById("attachBtn"),
   chatForm: document.getElementById("chatForm"),
   promptInput: document.getElementById("promptInput"),
   sendBtn: document.getElementById("sendBtn"),
@@ -142,8 +152,9 @@ function writeSavedChats(chats) {
 }
 
 function deriveChatTitle(messages) {
-  const firstUser = (messages || []).find((m) => m && m.role === "user" && m.text);
-  const raw = String(firstUser ? firstUser.text : "New Chat").trim().replace(/\s+/g, " ");
+  const firstUser = (messages || []).find((m) => m && m.role === "user" && (m.text || (Array.isArray(m.attachments) && m.attachments.length)));
+  const fallbackName = firstUser?.attachments?.[0]?.name ? `Review: ${firstUser.attachments[0].name}` : "New Chat";
+  const raw = String(firstUser && firstUser.text ? firstUser.text : fallbackName).trim().replace(/\s+/g, " ");
   return raw.length > 56 ? `${raw.slice(0, 55)}…` : raw || "New Chat";
 }
 
@@ -266,6 +277,7 @@ function startFreshChat() {
   state.currentChatId = null;
   state.currentMessages = [];
   state.history = [];
+  clearPendingFiles();
   els.messagesList.replaceChildren();
   els.messagesList.classList.add("hidden");
   els.welcomePanel.classList.remove("hidden");
@@ -286,6 +298,7 @@ function openSavedChat(chatId) {
   state.currentChatId = chat.id;
   state.currentMessages = Array.isArray(chat.messages) ? chat.messages.slice() : [];
   state.history = [];
+  clearPendingFiles();
 
   els.messagesList.replaceChildren();
   if (state.currentMessages.length === 0) {
@@ -298,6 +311,7 @@ function openSavedChat(chatId) {
     addMessageToUI({
       role: m.role === "user" ? "user" : "assistant",
       text: m.text || "",
+      attachments: Array.isArray(m.attachments) ? m.attachments : [],
       blocked: Boolean(m.blocked),
       badgeLabel: m.badgeLabel || "",
       skipRecord: true,
@@ -306,7 +320,10 @@ function openSavedChat(chatId) {
     if (m.role === "user") {
       const next = state.currentMessages[i + 1];
       if (next && next.role === "assistant" && !next.blocked) {
-        state.history.push({ role: "user", text: m.text || "" });
+        const attText = Array.isArray(m.attachments) && m.attachments.length
+          ? `[Attached: ${m.attachments.map((a) => a.name).join(", ")}] `
+          : "";
+        state.history.push({ role: "user", text: `${attText}${m.text || ""}`.trim() });
         state.history.push({ role: "model", text: next.text || "" });
       }
     }
@@ -557,7 +574,7 @@ function renderSafeFormattedText(container, rawText) {
   flushList();
 }
 
-function addMessageToUI({ role, text, blocked = false, badgeLabel = "", skipRecord = false }) {
+function addMessageToUI({ role, text, attachments = [], blocked = false, badgeLabel = "", skipRecord = false }) {
   els.welcomePanel.classList.add("hidden");
   els.messagesList.classList.remove("hidden");
   els.chatMain.classList.remove("is-empty");
@@ -581,9 +598,23 @@ function addMessageToUI({ role, text, blocked = false, badgeLabel = "", skipReco
   }
 
   if (role === "user") {
-    const p = document.createElement("p");
-    p.textContent = text;
-    bubble.appendChild(p);
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      const attWrap = document.createElement("div");
+      attWrap.className = "msg-attachments";
+      for (const att of attachments) {
+        const pill = document.createElement("span");
+        pill.className = "msg-attachment-tag";
+        const sizeLabel = att.size ? ` (${formatFileBytes(att.size)})` : "";
+        pill.textContent = `${att.kind || "File"}: ${att.name || "attachment"}${sizeLabel}`;
+        attWrap.appendChild(pill);
+      }
+      bubble.appendChild(attWrap);
+    }
+    if (text) {
+      const p = document.createElement("p");
+      p.textContent = text;
+      bubble.appendChild(p);
+    }
   } else {
     renderSafeFormattedText(bubble, text);
   }
@@ -591,19 +622,27 @@ function addMessageToUI({ role, text, blocked = false, badgeLabel = "", skipReco
   row.appendChild(bubble);
   els.messagesList.appendChild(row);
   if (!skipRecord) {
-    state.currentMessages.push({
+    const record = {
       role: role === "user" ? "user" : "assistant",
       text: String(text || ""),
       blocked: Boolean(blocked),
       badgeLabel: String(badgeLabel || ""),
-    });
+    };
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      record.attachments = attachments.map((a) => ({
+        name: String(a.name || "file"),
+        kind: String(a.kind || "File"),
+        size: Number(a.size || 0),
+      }));
+    }
+    state.currentMessages.push(record);
     persistCurrentChat();
   }
   els.chatMain.scrollTop = els.chatMain.scrollHeight;
   return row;
 }
 
-function addTypingIndicator() {
+function addTypingIndicator(hasAttachments = false) {
   const row = document.createElement("div");
   row.className = "message-row assistant";
   row.id = "typingRow";
@@ -615,12 +654,154 @@ function addTypingIndicator() {
 
   const bubble = document.createElement("div");
   bubble.className = "message-bubble typing-bubble";
-  bubble.textContent = "Thinking safely...";
+  bubble.textContent = hasAttachments ? "Reviewing your file(s) safely..." : "Thinking safely...";
   row.appendChild(bubble);
 
   els.messagesList.appendChild(row);
   els.chatMain.scrollTop = els.chatMain.scrollHeight;
   return row;
+}
+
+// ============================================================================
+// Text-Only File / Photo / Video Attachment Staging (Zero Rendered Images)
+// ============================================================================
+
+function formatFileBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileKindLabel(file) {
+  const type = String(file?.type || "").toLowerCase();
+  const name = String(file?.name || "").toLowerCase();
+  if (type.startsWith("image/") || /\.(?:jpe?g|png|webp|gif|heic|heif)$/.test(name)) return "Photo";
+  if (type.startsWith("video/") || /\.(?:mp4|webm|mov|mpe?g|3gp)$/.test(name)) return "Video";
+  if (type.startsWith("audio/") || /\.(?:mp3|wav|ogg|m4a|aac|flac)$/.test(name)) return "Audio";
+  if (type === "application/pdf" || name.endsWith(".pdf")) return "PDF";
+  return "File";
+}
+
+function isSupportedAttachment(file) {
+  const name = String(file?.name || "");
+  const type = String(file?.type || "").toLowerCase();
+  if (OFFICE_DOC_EXT_RE.test(name)) {
+    return {
+      ok: false,
+      error: `"${name}" is an Office document. Save it as a PDF or take a screenshot so Clean AI can review it.`,
+    };
+  }
+  if (
+    type.startsWith("image/") ||
+    type.startsWith("video/") ||
+    type.startsWith("audio/") ||
+    type === "application/pdf" ||
+    type.startsWith("text/") ||
+    type === "application/json" ||
+    type === "application/javascript" ||
+    type === "application/xml" ||
+    ALLOWED_UPLOAD_EXT_RE.test(name)
+  ) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error: `"${name || "This file"}" is not a supported type. Try a photo, video, audio clip, PDF, or text/code file.`,
+  };
+}
+
+function renderPendingAttachments() {
+  if (!els.attachmentsStrip) return;
+  els.attachmentsStrip.replaceChildren();
+  if (state.pendingFiles.length === 0) {
+    els.attachmentsStrip.classList.add("hidden");
+    return;
+  }
+
+  els.attachmentsStrip.classList.remove("hidden");
+  state.pendingFiles.forEach((file, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "attachment-chip";
+
+    const kind = document.createElement("span");
+    kind.className = "attachment-kind";
+    kind.textContent = getFileKindLabel(file);
+
+    const name = document.createElement("span");
+    name.className = "attachment-name";
+    name.textContent = file.name || "attachment";
+    name.title = file.name || "attachment";
+
+    const size = document.createElement("span");
+    size.className = "attachment-size";
+    size.textContent = formatFileBytes(file.size);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "attachment-remove";
+    removeBtn.textContent = "×";
+    removeBtn.setAttribute("aria-label", `Remove ${file.name || "attachment"}`);
+    removeBtn.addEventListener("click", () => {
+      state.pendingFiles.splice(idx, 1);
+      renderPendingAttachments();
+    });
+
+    chip.append(kind, name, size, removeBtn);
+    els.attachmentsStrip.appendChild(chip);
+  });
+}
+
+function clearPendingFiles() {
+  state.pendingFiles = [];
+  if (els.fileInput) els.fileInput.value = "";
+  renderPendingAttachments();
+}
+
+function addPendingFiles(fileList) {
+  if (!fileList || !fileList.length) return;
+  if (els.promptInput.disabled) {
+    showToast("Chat is currently locked or paused.");
+    return;
+  }
+
+  let totalBytes = state.pendingFiles.reduce((sum, f) => sum + Number(f.size || 0), 0);
+  let added = 0;
+
+  for (const file of Array.from(fileList)) {
+    if (!file) continue;
+    if (state.pendingFiles.length >= MAX_UPLOAD_ATTACHMENTS) {
+      showToast(`You can attach up to ${MAX_UPLOAD_ATTACHMENTS} files per message.`);
+      break;
+    }
+    const check = isSupportedAttachment(file);
+    if (!check.ok) {
+      showToast(check.error, 5500);
+      continue;
+    }
+    if (file.size === 0) {
+      showToast(`"${file.name || "File"}" is empty.`);
+      continue;
+    }
+    if (file.size > MAX_SINGLE_FILE_BYTES) {
+      showToast(`"${file.name}" is too large (${formatFileBytes(file.size)}). Max is 12 MB per file.`, 5500);
+      continue;
+    }
+    if (totalBytes + file.size > MAX_TOTAL_UPLOAD_BYTES) {
+      showToast("Total attached files must be 15 MB or smaller.", 5500);
+      continue;
+    }
+    state.pendingFiles.push(file);
+    totalBytes += file.size;
+    added += 1;
+  }
+
+  if (added > 0) {
+    renderPendingAttachments();
+    if (!els.promptInput.disabled) {
+      els.promptInput.focus();
+    }
+  }
 }
 
 // ============================================================================
@@ -687,6 +868,8 @@ function updateStatusUI({ justIncremented = false } = {}) {
   const shouldLockComposer = !state.config.geminiConfigured || isPaused || isOut || isQuiet;
   els.promptInput.disabled = shouldLockComposer;
   els.sendBtn.disabled = state.sending || shouldLockComposer;
+  if (els.attachBtn) els.attachBtn.disabled = state.sending || shouldLockComposer;
+  if (els.fileInput) els.fileInput.disabled = state.sending || shouldLockComposer;
 
   els.noticeBanner.classList.remove("is-limit-out");
 
@@ -788,7 +971,8 @@ export async function refreshAppConfig() {
 
 async function sendMessage(rawText) {
   const prompt = String(rawText || "").trim();
-  if (!prompt || state.sending) return;
+  const hasFiles = state.pendingFiles.length > 0;
+  if ((!prompt && !hasFiles) || state.sending) return;
 
   const limit = Number(state.config.dailyMessageLimit || 0);
   if (limit > 0 && getDailyMessageCount() >= limit) {
@@ -803,33 +987,55 @@ async function sendMessage(rawText) {
     return;
   }
 
+  const filesToSend = state.pendingFiles.slice();
+  const attachmentMeta = filesToSend.map((f) => ({
+    name: f.name || "attachment",
+    kind: getFileKindLabel(f),
+    size: Number(f.size || 0),
+  }));
+
   closeAppMenu();
   state.sending = true;
   els.sendBtn.disabled = true;
+  if (els.attachBtn) els.attachBtn.disabled = true;
   els.promptInput.value = "";
+  clearPendingFiles();
   resetTextareaSize();
   updateCharCount();
 
-  addMessageToUI({ role: "user", text: prompt });
-  const typingRow = addTypingIndicator();
+  addMessageToUI({ role: "user", text: prompt, attachments: attachmentMeta });
+  const typingRow = addTypingIndicator(filesToSend.length > 0);
 
   const now = new Date();
   const clientMinutesOfDay = now.getHours() * 60 + now.getMinutes();
+  const metaPayload = {
+    message: prompt,
+    history: state.history.slice(-10),
+    settingsToken: getSignedSettingsToken(),
+    deviceToken: getStoredStudioDevice()?.token || "",
+    clientMinutesOfDay,
+    clientTzOffsetMinutes: now.getTimezoneOffset(),
+    deviceLabel: getDeviceLabel(),
+  };
 
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: prompt,
-        history: state.history.slice(-10),
-        settingsToken: getSignedSettingsToken(),
-        deviceToken: getStoredStudioDevice()?.token || "",
-        clientMinutesOfDay,
-        clientTzOffsetMinutes: now.getTimezoneOffset(),
-        deviceLabel: getDeviceLabel(),
-      }),
-    });
+    let fetchOptions;
+    if (filesToSend.length > 0) {
+      const formData = new FormData();
+      formData.append("meta", JSON.stringify(metaPayload));
+      for (const file of filesToSend) {
+        formData.append("files", file, file.name || "attachment");
+      }
+      fetchOptions = { method: "POST", body: formData };
+    } else {
+      fetchOptions = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(metaPayload),
+      };
+    }
+
+    const res = await fetch("/api/chat", fetchOptions);
 
     typingRow.remove();
     const data = await res.json();
@@ -860,12 +1066,16 @@ async function sendMessage(rawText) {
       badgeLabel: isBlocked ? data.categoryLabel || "Kid-Safe Filter" : "",
     });
 
+    const historyPromptText = attachmentMeta.length
+      ? `[Attached: ${attachmentMeta.map((a) => `${a.kind} ${a.name}`).join(", ")}]${prompt ? ` ${prompt}` : ""}`
+      : prompt;
+
     let incremented = false;
     if (typeof data.dailyUsed === "number") {
       syncDailyMessageCount(data.dailyUsed);
     }
     if (!isBlocked) {
-      state.history.push({ role: "user", text: prompt });
+      state.history.push({ role: "user", text: historyPromptText });
       state.history.push({ role: "model", text: reply });
       if (state.history.length > 16) {
         state.history = state.history.slice(-16);
@@ -880,7 +1090,7 @@ async function sendMessage(rawText) {
       id: data.auditId || `local-${Date.now()}`,
       created_at: new Date().toISOString(),
       device_label: getDeviceLabel(),
-      prompt_text: prompt,
+      prompt_text: historyPromptText,
       response_text: reply,
       blocked: isBlocked ? 1 : 0,
       block_stage: data.blockStage || "",
@@ -941,29 +1151,53 @@ function updateCharCount() {
 }
 
 // ============================================================================
-// Input Guardrails: Block Image Paste & Drag-and-Drop
+// Input Handlers: Stage Pasted or Dragged Files for Text-Only Gemini Review
 // ============================================================================
 
 function installInputGuards() {
   document.addEventListener("paste", (event) => {
-    const items = event.clipboardData?.items;
-    if (!items) return;
-    for (const item of items) {
-      if (item.kind === "file" || item.type.startsWith("image/") || item.type.startsWith("video/")) {
-        event.preventDefault();
-        showToast("Clean AI is text-only — pasting images or files is blocked.");
-        return;
+    const dt = event.clipboardData;
+    if (!dt) return;
+    const pastedFiles = [];
+    if (dt.files && dt.files.length > 0) {
+      pastedFiles.push(...Array.from(dt.files));
+    } else if (dt.items) {
+      for (const item of dt.items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
       }
+    }
+    if (pastedFiles.length > 0) {
+      event.preventDefault();
+      addPendingFiles(pastedFiles);
     }
   });
 
-  ["dragenter", "dragover", "drop"].forEach((evtName) => {
-    window.addEventListener(evtName, (event) => {
-      event.preventDefault();
-      if (evtName === "drop") {
-        showToast("Clean AI is text-only — dropping images or files is blocked.");
-      }
-    });
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (event) => {
+    event.preventDefault();
+    dragDepth += 1;
+    els.composerBar?.classList.add("is-dragover");
+  });
+  window.addEventListener("dragover", (event) => {
+    event.preventDefault();
+  });
+  window.addEventListener("dragleave", (event) => {
+    event.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      els.composerBar?.classList.remove("is-dragover");
+    }
+  });
+  window.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dragDepth = 0;
+    els.composerBar?.classList.remove("is-dragover");
+    if (event.dataTransfer?.files?.length) {
+      addPendingFiles(event.dataTransfer.files);
+    }
   });
 }
 
@@ -1158,6 +1392,20 @@ function init() {
     const prompt = btn.getAttribute("data-prompt");
     if (prompt) sendMessage(prompt);
   });
+
+  // Attachment picker button & hidden file input
+  if (els.attachBtn && els.fileInput) {
+    els.attachBtn.addEventListener("click", () => {
+      if (els.attachBtn.disabled) return;
+      els.fileInput.click();
+    });
+    els.fileInput.addEventListener("change", () => {
+      if (els.fileInput.files && els.fileInput.files.length > 0) {
+        addPendingFiles(els.fileInput.files);
+      }
+      els.fileInput.value = "";
+    });
+  }
 
   // Form submit
   els.chatForm.addEventListener("submit", (event) => {

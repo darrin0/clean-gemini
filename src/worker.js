@@ -27,8 +27,73 @@ import {
   unlinkDeviceWithPin,
 } from "./studio-lib.js";
 
-const MAX_CHAT_BODY_BYTES = 24576; // 24 KB max chat request
+const MAX_CHAT_BODY_BYTES = 24576; // 24 KB max JSON text-only chat request
+const MAX_UPLOAD_ATTACHMENTS = 3;
+const MAX_SINGLE_FILE_BYTES = 12 * 1024 * 1024; // 12 MB max per file
+const MAX_TOTAL_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB total attachments per message
+const MAX_TEXT_FILE_CHARS = 50000;
 const MAX_SETTINGS_BODY_BYTES = 16384; // 16 KB max settings request
+
+const ALLOWED_INLINE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "application/pdf",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "video/mpeg",
+  "video/3gpp",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/webm",
+  "audio/flac",
+  "audio/x-m4a",
+]);
+
+const ALLOWED_TEXT_MIME_TYPES = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "text/html",
+  "text/css",
+  "text/javascript",
+  "application/javascript",
+  "application/json",
+  "application/xml",
+  "text/xml",
+]);
+
+const TEXT_FILE_EXT_RE = /\.(?:txt|md|markdown|csv|json|js|mjs|cjs|ts|tsx|jsx|py|html?|css|xml|ya?ml|log|sql|java|c|cpp|h|cs|go|rs|rb|php|sh|ps1)$/i;
+const INLINE_EXT_MIME_MAP = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  pdf: "application/pdf",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mpeg: "video/mpeg",
+  mpg: "video/mpeg",
+  "3gp": "video/3gpp",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  flac: "audio/flac",
+};
 const MAX_PROMPT_CHARS = 1200;
 const MAX_HISTORY_TURNS = 10;
 const MAX_HISTORY_TURN_CHARS = 800;
@@ -315,7 +380,55 @@ function getSafeModelName(env) {
   return ALLOWED_TEXT_MODELS.has(configured) ? configured : "gemini-3.5-flash-lite";
 }
 
-function buildSanitizedContents(history, prompt) {
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(parts.join(""));
+}
+
+function formatUploadBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${n} B`;
+}
+
+function resolveAttachmentSpec(fileName, rawMime) {
+  const safeName = String(fileName || "file").replace(/[^\w.\-\s()]/g, "_").trim().slice(0, 80) || "file";
+  let mime = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  if (mime === "image/jpg") mime = "image/jpeg";
+  if (mime === "audio/x-m4a") mime = "audio/mp4";
+
+  const extMatch = safeName.match(/\.([a-z0-9]+)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : "";
+
+  if (ALLOWED_TEXT_MIME_TYPES.has(mime) || TEXT_FILE_EXT_RE.test(safeName)) {
+    return { ok: true, kind: "text", name: safeName, mimeType: mime || "text/plain" };
+  }
+  if (!mime && ext && INLINE_EXT_MIME_MAP[ext]) {
+    mime = INLINE_EXT_MIME_MAP[ext];
+  }
+  if (ALLOWED_INLINE_MIME_TYPES.has(mime)) {
+    const normalized = mime === "audio/mp3" ? "audio/mpeg" : mime === "audio/x-m4a" ? "audio/mp4" : mime;
+    return { ok: true, kind: "inline", name: safeName, mimeType: normalized };
+  }
+  if (/\.(?:docx?|xlsx?|pptx?)$/i.test(safeName)) {
+    return {
+      ok: false,
+      error: `Clean AI can't open .${ext} Office files directly yet — save it as a PDF or take a photo/screenshot and upload that!`,
+    };
+  }
+  return {
+    ok: false,
+    error: `Unsupported file type (${safeName}). Upload pictures (JPG/PNG/WebP/HEIC), PDFs, text/code files, audio, or short videos (MP4/MOV/WebM).`,
+  };
+}
+
+function buildSanitizedContents(history, prompt, attachments = []) {
   const contents = [];
   if (Array.isArray(history)) {
     const recent = history.slice(-MAX_HISTORY_TURNS);
@@ -324,15 +437,31 @@ function buildSanitizedContents(history, prompt) {
       const role = turn.role === "model" ? "model" : turn.role === "user" ? "user" : null;
       const text = typeof turn.text === "string" ? turn.text.trim().slice(0, MAX_HISTORY_TURN_CHARS) : "";
       if (!role || !text) continue;
-      // Never pass any image/media data to Gemini — strictly text parts only
       contents.push({ role, parts: [{ text }] });
     }
   }
-  contents.push({ role: "user", parts: [{ text: prompt }] });
+
+  const userParts = [];
+  for (const att of attachments) {
+    if (att.kind === "text") {
+      userParts.push({
+        text: `[Attached file: ${att.name}]\n${att.textContent}`,
+      });
+    } else if (att.kind === "inline" && att.base64Data) {
+      userParts.push({
+        inlineData: {
+          mimeType: att.mimeType,
+          data: att.base64Data,
+        },
+      });
+    }
+  }
+  userParts.push({ text: prompt });
+  contents.push({ role: "user", parts: userParts });
   return contents;
 }
 
-async function callGeminiTextOnly(env, prompt, history, settings) {
+async function callGeminiTextOnly(env, prompt, history, settings, attachments = []) {
   const model = getSafeModelName(env);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
@@ -342,7 +471,7 @@ async function callGeminiTextOnly(env, prompt, history, settings) {
     systemInstruction: {
       parts: [{ text: buildSystemInstruction(settings) }],
     },
-    contents: buildSanitizedContents(history, prompt),
+    contents: buildSanitizedContents(history, prompt, attachments),
     safetySettings: GEMINI_SAFETY_SETTINGS,
     generationConfig: {
       responseModalities: ["TEXT"],
@@ -352,7 +481,7 @@ async function callGeminiTextOnly(env, prompt, history, settings) {
           : settings.agePreset === "adult_clean"
             ? 0.7
             : 0.65,
-      maxOutputTokens: settings.agePreset === "adult_clean" ? 1800 : 900,
+      maxOutputTokens: settings.agePreset === "adult_clean" ? 1800 : 1000,
     },
   };
 
@@ -644,22 +773,107 @@ async function handleChat(request, env, ctx) {
     );
   }
 
-  const body = await readBoundedJson(request, MAX_CHAT_BODY_BYTES);
+  const contentType = (request.headers.get("content-type") || "").toLowerCase();
+  let body = {};
+  const processedAttachments = [];
 
-  // Reject any attempt to smuggle images or files in the payload
-  if (body.image || body.images || body.file || body.files || body.inlineData || body.attachments) {
-    return jsonResponse(
-      {
-        blocked: true,
-        category: "image_media_request",
-        reply:
-          "Clean AI is strictly text-only and does not accept or show images or media files.",
-      },
-      200
-    );
+  if (contentType.includes("multipart/form-data")) {
+    let formData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return jsonResponse({ error: "Could not read uploaded file data. Please try a smaller file." }, 400);
+    }
+
+    const metaRaw = formData.get("meta");
+    if (typeof metaRaw === "string" && metaRaw.trim()) {
+      try {
+        body = JSON.parse(metaRaw);
+      } catch {
+        return jsonResponse({ error: "Invalid chat metadata" }, 400);
+      }
+    }
+
+    const uploadedFiles = formData
+      .getAll("files")
+      .filter((entry) => entry && typeof entry === "object" && typeof entry.arrayBuffer === "function");
+
+    if (uploadedFiles.length > MAX_UPLOAD_ATTACHMENTS) {
+      return jsonResponse(
+        { error: `Please attach up to ${MAX_UPLOAD_ATTACHMENTS} files at a time.` },
+        400
+      );
+    }
+
+    let totalBytes = 0;
+    for (const file of uploadedFiles) {
+      const spec = resolveAttachmentSpec(file.name, file.type);
+      if (!spec.ok) {
+        return jsonResponse({ error: spec.error }, 400);
+      }
+      const size = Number(file.size) || 0;
+      if (size <= 0) {
+        return jsonResponse({ error: `The file "${spec.name}" appears to be empty.` }, 400);
+      }
+      if (size > MAX_SINGLE_FILE_BYTES) {
+        return jsonResponse(
+          {
+            error: `"${spec.name}" is ${formatUploadBytes(size)} (max ${formatUploadBytes(
+              MAX_SINGLE_FILE_BYTES
+            )} per file). Try a shorter video clip or smaller file.`,
+          },
+          413
+        );
+      }
+      totalBytes += size;
+      if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) {
+        return jsonResponse(
+          {
+            error: `Total upload size exceeds ${formatUploadBytes(
+              MAX_TOTAL_UPLOAD_BYTES
+            )}. Please upload fewer or smaller files.`,
+          },
+          413
+        );
+      }
+
+      const buf = await file.arrayBuffer();
+      if (spec.kind === "text") {
+        const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buf).slice(0, MAX_TEXT_FILE_CHARS);
+        processedAttachments.push({
+          kind: "text",
+          name: spec.name,
+          mimeType: spec.mimeType,
+          size,
+          textContent: decoded,
+        });
+      } else {
+        processedAttachments.push({
+          kind: "inline",
+          name: spec.name,
+          mimeType: spec.mimeType,
+          size,
+          base64Data: arrayBufferToBase64(buf),
+        });
+      }
+    }
+  } else {
+    body = await readBoundedJson(request, MAX_CHAT_BODY_BYTES);
   }
 
-  const prompt = typeof body.message === "string" ? body.message.trim().slice(0, MAX_PROMPT_CHARS) : "";
+  const rawPrompt = typeof body.message === "string" ? body.message.trim().slice(0, MAX_PROMPT_CHARS) : "";
+  const prompt =
+    rawPrompt ||
+    (processedAttachments.length > 0
+      ? "Please review the attached file(s) and explain what you see."
+      : "");
+  const attachmentSummaryLabel =
+    processedAttachments.length > 0
+      ? ` [Attached: ${processedAttachments
+          .map((a) => `${a.name} (${formatUploadBytes(a.size)})`)
+          .join(", ")}]`
+      : "";
+  const promptForAudit = `${rawPrompt || "(Uploaded file for review)"}${attachmentSummaryLabel}`.slice(0, 1400);
   const history = Array.isArray(body.history) ? body.history : [];
   const signedSettingsToken =
     typeof body.settingsToken === "string" ? body.settingsToken : "";
@@ -745,13 +959,19 @@ async function handleChat(request, env, ctx) {
   }
 
   // Layer 1: Server-side Input Safety Gate (runs BEFORE Gemini is ever called)
-  const inputVerdict = evaluateInputSafety(prompt, settings);
+  // Also scan any uploaded plain-text file content for blocked topics/words
+  const textAttachmentSample = processedAttachments
+    .filter((a) => a.kind === "text" && a.textContent)
+    .map((a) => a.textContent.slice(0, 4000))
+    .join("\n");
+  const inputToCheck = textAttachmentSample ? `${prompt}\n${textAttachmentSample}` : prompt;
+  const inputVerdict = evaluateInputSafety(inputToCheck, settings);
   if (!inputVerdict.allowed) {
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
-      prompt,
+      prompt: promptForAudit,
       response: inputVerdict.kidMessage,
       blocked: true,
       blockStage: "input",
@@ -775,9 +995,9 @@ async function handleChat(request, env, ctx) {
           app: "ai",
           severity: sev,
           category: inputVerdict.category,
-          summary: `Blocked (${inputVerdict.label}): "${prompt.slice(0, 120)}"`,
-          detail: `Prompt:\n${prompt}\n\nReason: ${inputVerdict.reason}`,
-          meta: { stage: "input", prompt: prompt.slice(0, 120) },
+          summary: `Blocked (${inputVerdict.label}): "${promptForAudit.slice(0, 120)}"`,
+          detail: `Prompt:\n${promptForAudit}\n\nReason: ${inputVerdict.reason}`,
+          meta: { stage: "input", prompt: promptForAudit.slice(0, 120) },
         })
       );
     }
@@ -792,8 +1012,8 @@ async function handleChat(request, env, ctx) {
     });
   }
 
-  // Layer 2: Call Gemini in strict text-only mode with BLOCK_LOW_AND_ABOVE
-  const geminiResult = await callGeminiTextOnly(env, prompt, history, settings);
+  // Layer 2: Call Gemini in strict text-only output mode with BLOCK_LOW_AND_ABOVE
+  const geminiResult = await callGeminiTextOnly(env, prompt, history, settings, processedAttachments);
   if (!geminiResult.ok) {
     return jsonResponse({ error: geminiResult.error }, 502);
   }
@@ -801,13 +1021,13 @@ async function handleChat(request, env, ctx) {
   if (geminiResult.geminiBlocked) {
     const fallbackReply =
       settings.agePreset === "adult_clean"
-        ? "Clean AI keeps core clean-content and zero-media filters active, so I can't answer that question."
-        : "I can't answer that question here because Clean AI is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
+        ? "Clean AI keeps core clean-content and zero-media filters active, so I can't review or answer that."
+        : "I can't answer or review that here because Clean AI is a kid-safe space. Want to ask about science, animals, space, homework, or a fun story instead?";
     const auditEntry = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
-      prompt,
+      prompt: promptForAudit,
       response: fallbackReply,
       blocked: true,
       blockStage: "gemini_safety",
@@ -828,8 +1048,8 @@ async function handleChat(request, env, ctx) {
           app: "ai",
           severity: "block_high",
           category: "gemini_safety",
-          summary: `Blocked by AI Safety Shield: "${prompt.slice(0, 120)}"`,
-          detail: `Prompt:\n${prompt}\n\nReason: ${geminiResult.blockReason}`,
+          summary: `Blocked by AI Safety Shield: "${promptForAudit.slice(0, 120)}"`,
+          detail: `Prompt:\n${promptForAudit}\n\nReason: ${geminiResult.blockReason}`,
           meta: { stage: "gemini_safety" },
         })
       );
@@ -852,7 +1072,7 @@ async function handleChat(request, env, ctx) {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
-      prompt,
+      prompt: promptForAudit,
       response: outputVerdict.kidMessage,
       blocked: true,
       blockStage: "output",
@@ -874,8 +1094,8 @@ async function handleChat(request, env, ctx) {
           app: "ai",
           severity: sev,
           category: outputVerdict.category,
-          summary: `Output blocked (${outputVerdict.label}) for prompt: "${prompt.slice(0, 110)}"`,
-          detail: `Prompt:\n${prompt}\n\nReason: ${outputVerdict.reason}`,
+          summary: `Output blocked (${outputVerdict.label}) for prompt: "${promptForAudit.slice(0, 110)}"`,
+          detail: `Prompt:\n${promptForAudit}\n\nReason: ${outputVerdict.reason}`,
           meta: { stage: "output" },
         })
       );
@@ -896,7 +1116,7 @@ async function handleChat(request, env, ctx) {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     deviceLabel: paired ? `${paired.childName} (${paired.deviceLabel})` : deviceLabel,
-    prompt,
+    prompt: promptForAudit,
     response: outputVerdict.text,
     blocked: false,
     blockStage: "",
@@ -917,10 +1137,13 @@ async function handleChat(request, env, ctx) {
       severity: questionable.flagged ? "questionable" : "normal",
       category: questionable.flagged ? questionable.category : "chat",
       summary: questionable.flagged
-        ? `${questionable.label}: "${prompt.slice(0, 120)}"`
-        : `Asked: "${prompt.slice(0, 130)}"`,
-      detail: `Prompt:\n${prompt}\n\nClean AI Reply:\n${outputVerdict.text.slice(0, 750)}`,
-      meta: { redactions: outputVerdict.redactions },
+        ? `${questionable.label}: "${promptForAudit.slice(0, 120)}"`
+        : `Asked: "${promptForAudit.slice(0, 130)}"`,
+      detail: `Prompt:\n${promptForAudit}\n\nClean AI Reply:\n${outputVerdict.text.slice(0, 750)}`,
+      meta: {
+        redactions: outputVerdict.redactions,
+        attachments: processedAttachments.map((a) => ({ name: a.name, mimeType: a.mimeType, size: a.size })),
+      },
     });
 
     if (
