@@ -1575,13 +1575,12 @@ function init() {
     }
   }
 
-  // Skins menu (All 9 Clean Studio skins + Custom Color at end, silent D1 cross-app sync)
+  // Skins menu (All 9 Clean Studio skins + Custom Color at end, automatic silent D1 cross-app sync)
   (function initAiSkins() {
     if (!window.CleanStudioCustomSkin) return;
     const selectEl = document.getElementById("aiSkinSelect");
     const colorRow = document.getElementById("aiSkinColorRow");
     const colorInput = document.getElementById("aiSkinColorInput");
-    const syncBtn = document.getElementById("aiSkinSyncBtn");
 
     const refreshSkinUI = () => {
       const st = window.CleanStudioCustomSkin.getState();
@@ -1600,23 +1599,19 @@ function init() {
         const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
         window.CleanStudioCustomSkin.applySkin(chosen, color);
         refreshSkinUI();
+        window.CleanStudioCustomSkin.syncAndNotify(chosen, color);
       });
     }
     if (colorInput) {
       colorInput.addEventListener("input", (e) => {
         window.CleanStudioCustomSkin.applySkin("custom", e.target.value);
         refreshSkinUI();
+        window.CleanStudioCustomSkin.syncAndNotify("custom", e.target.value, { debounceMs: 550 });
       });
-    }
-    if (syncBtn) {
-      syncBtn.addEventListener("click", async () => {
-        const skin = (selectEl && selectEl.value) || window.CleanStudioCustomSkin.getState().skin;
-        const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
-        window.CleanStudioCustomSkin.applySkin(skin, color);
-        syncBtn.disabled = true;
-        const res = await window.CleanStudioCustomSkin.applyToAllApps(skin, color);
-        syncBtn.disabled = false;
-        showToast(res.message || "Skin applied to all Clean Studio apps!", 3500);
+      colorInput.addEventListener("change", (e) => {
+        window.CleanStudioCustomSkin.applySkin("custom", e.target.value);
+        refreshSkinUI();
+        window.CleanStudioCustomSkin.syncAndNotify("custom", e.target.value, { debounceMs: 0 });
       });
     }
     window.addEventListener("clean-custom-skin-change", refreshSkinUI);

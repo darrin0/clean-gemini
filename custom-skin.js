@@ -830,6 +830,83 @@
     return true;
   }
 
+  function getSkinLabel(skinId) {
+    const id = normalizeSkinId(skinId, getState().skin);
+    const match = SKIN_OPTIONS.find((o) => o.id === id);
+    return match ? match.label : "Skin";
+  }
+
+  let skinToastTimer = null;
+  function showSkinToast(message, tone = "ok") {
+    if (!document.body || !message) return;
+    let el = document.getElementById("csSkinToast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "csSkinToast";
+      el.className = "cs-skin-toast";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      const icon = document.createElement("span");
+      icon.className = "cs-skin-toast-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "✓";
+      const text = document.createElement("span");
+      text.className = "cs-skin-toast-text";
+      el.append(icon, text);
+      document.body.appendChild(el);
+    }
+    const iconEl = el.querySelector(".cs-skin-toast-icon");
+    const textEl = el.querySelector(".cs-skin-toast-text");
+    if (iconEl) iconEl.textContent = tone === "warn" ? "!" : "✓";
+    if (textEl) textEl.textContent = String(message);
+    el.classList.toggle("is-warn", tone === "warn");
+    el.classList.remove("is-visible");
+    void el.offsetWidth;
+    el.classList.add("is-visible");
+    clearTimeout(skinToastTimer);
+    skinToastTimer = setTimeout(() => {
+      el.classList.remove("is-visible");
+    }, 2400);
+  }
+
+  let autoSyncTimer = null;
+  let autoSyncSeq = 0;
+  let lastAutoSyncedKey = "";
+
+  function syncAndNotify(skinOverride, colorOverride, opts = {}) {
+    const cur = getState();
+    const skin = normalizeSkinId(skinOverride, cur.skin);
+    const color = normalizeHex(colorOverride) || cur.color || DEFAULT_COLOR;
+    const key = `${skin}:${skin === "custom" ? color : ""}`;
+    const debounceMs = Number(opts.debounceMs) || 0;
+
+    clearTimeout(autoSyncTimer);
+
+    const run = async () => {
+      if (opts.dedupe !== false && key === lastAutoSyncedKey && opts.force !== true) {
+        return;
+      }
+      const seq = ++autoSyncSeq;
+      const res = await applyToAllApps(skin, color);
+      if (seq !== autoSyncSeq) return;
+      lastAutoSyncedKey = key;
+      const label = getSkinLabel(skin);
+      if (res && res.synced) {
+        showSkinToast(`${label} applied to all apps`, "ok");
+      } else if (res && res.ok) {
+        showSkinToast(`${label} applied`, "ok");
+      } else {
+        showSkinToast(`${label} saved locally`, "warn");
+      }
+    };
+
+    if (debounceMs > 0) {
+      autoSyncTimer = setTimeout(run, debounceMs);
+    } else {
+      run();
+    }
+  }
+
   // Helper to populate any <select> with the exact consistent Skins options list
   function populateSelect(selectEl, selectedId) {
     if (!selectEl) return;
@@ -883,6 +960,9 @@
     clear,
     applyFromStorage,
     applyToAllApps,
+    syncAndNotify,
+    showSkinToast,
+    getSkinLabel,
     syncFromRemote,
     populateSelect,
   };
