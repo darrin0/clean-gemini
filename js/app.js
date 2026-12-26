@@ -1196,13 +1196,17 @@ function init() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Could not pair device.");
-    saveStoredStudioDevice({
+    const pairPayload = {
       token: data.deviceToken,
       childName: data.childName,
       familyName: data.familyName,
-    });
+    };
+    saveStoredStudioDevice(pairPayload);
+    if (window.CleanStudioSync && window.CleanStudioSync.propagatePair(pairPayload)) {
+      return data;
+    }
     await refreshAppConfig();
-    showToast(`Linked to ${data.childName}'s Clean Studio profile!`);
+    showToast(`Linked to ${data.childName}'s Clean Studio profile (all apps)!`);
     return data;
   };
 
@@ -1252,9 +1256,12 @@ function init() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Incorrect Family PIN.");
         saveStoredStudioDevice(null);
+        if (window.CleanStudioSync && window.CleanStudioSync.propagateUnlink()) {
+          return;
+        }
         await refreshAppConfig();
         els.familyLinkModal.classList.add("hidden");
-        showToast("Device unlinked from Clean Studio.");
+        showToast("Device unlinked across all Clean Studio apps.");
       } catch (err) {
         if (els.familyUnlinkError) {
           els.familyUnlinkError.textContent = err.message;
@@ -1262,6 +1269,17 @@ function init() {
         }
       }
     });
+  }
+
+  // Show confirmation toast after cross-app pairing/unlinking relay returns
+  if (window.CleanStudioSync && typeof window.CleanStudioSync.consumeSyncResultFlags === "function") {
+    const syncFlags = window.CleanStudioSync.consumeSyncResultFlags();
+    if (syncFlags.pairedAll) {
+      const dev = getStoredStudioDevice();
+      showToast(`Paired ${dev?.childName || "this device"} across Clean AI, Clean Music & Clean Browser!`, 5500);
+    } else if (syncFlags.unlinkedAll) {
+      showToast("Device unlinked across all Clean Studio apps.", 5000);
+    }
   }
 
   // Handle ?pair=123456 direct link from Parent Portal
