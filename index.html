@@ -69,15 +69,23 @@
             <div class="menu-divider" role="separator"></div>
             <div class="menu-section-label">Skins</div>
             <div class="menu-skin-controls">
-              <div class="menu-skin-pills">
-                <button type="button" class="menu-skin-btn active" id="aiSkinDefaultBtn">Default</button>
-                <button type="button" class="menu-skin-btn" id="aiSkinCustomBtn">Custom Color</button>
-              </div>
+              <select id="aiSkinSelect" class="menu-skin-select" aria-label="Skins">
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+                <option value="sepia">Sepia</option>
+                <option value="linen">Warm Linen</option>
+                <option value="rose">Rose</option>
+                <option value="midnight">Midnight Gold</option>
+                <option value="ocean">Ocean</option>
+                <option value="retro">Synthwave</option>
+                <option value="3d">Studio 3D</option>
+                <option value="custom">Custom Color</option>
+              </select>
               <div class="menu-skin-color-row hidden" id="aiSkinColorRow">
-                <label class="menu-skin-label" for="aiSkinColorInput">Color</label>
-                <input type="color" id="aiSkinColorInput" class="menu-skin-color-input" value="#1e3a5f" aria-label="Choose custom background color" />
-                <button type="button" class="menu-skin-sync-btn" id="aiSkinSyncBtn">All Apps</button>
+                <label class="menu-skin-label" for="aiSkinColorInput">Pick Color</label>
+                <input type="color" id="aiSkinColorInput" class="menu-skin-color-input" value="#1e3a5f" aria-label="Choose custom skin color" />
               </div>
+              <button type="button" class="menu-skin-sync-btn" id="aiSkinSyncBtn">Apply to All Apps</button>
             </div>
             <div class="menu-divider" role="separator"></div>
             <div class="menu-section-label">Clean Studio Apps</div>
@@ -430,7 +438,7 @@
   </div>
 
   <script src="/parent-allowlist.js" data-allowlist-app="ai"></script>
-  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v29"></script>
+  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v30"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

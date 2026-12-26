@@ -939,6 +939,9 @@ export async function refreshAppConfig() {
         showToast("This device was unlinked from Clean Studio by a parent.");
       }
       state.config = { ...state.config, ...data };
+      if (data.deviceSkin && window.CleanStudioCustomSkin) {
+        window.CleanStudioCustomSkin.syncFromRemote(data.deviceSkin);
+      }
       if (data.studioRevoked || data.linkRequired) {
         if (window.CleanStudioLinkGate && !new URLSearchParams(window.location.search).get("pair")) {
           window.CleanStudioLinkGate.lock(
@@ -1572,52 +1575,48 @@ function init() {
     }
   }
 
-  // Skins menu (Default vs 1-color Custom Skin with cross-app sync)
+  // Skins menu (All 9 Clean Studio skins + Custom Color at end, silent D1 cross-app sync)
   (function initAiSkins() {
     if (!window.CleanStudioCustomSkin) return;
-    const defBtn = document.getElementById("aiSkinDefaultBtn");
-    const custBtn = document.getElementById("aiSkinCustomBtn");
+    const selectEl = document.getElementById("aiSkinSelect");
     const colorRow = document.getElementById("aiSkinColorRow");
     const colorInput = document.getElementById("aiSkinColorInput");
     const syncBtn = document.getElementById("aiSkinSyncBtn");
 
     const refreshSkinUI = () => {
       const st = window.CleanStudioCustomSkin.getState();
+      if (selectEl) {
+        if (selectEl.options.length === 0) window.CleanStudioCustomSkin.populateSelect(selectEl, st.skin);
+        selectEl.value = st.skin;
+      }
       if (colorInput && st.color) colorInput.value = st.color;
-      if (defBtn) defBtn.classList.toggle("active", !st.active);
-      if (custBtn) custBtn.classList.toggle("active", st.active);
-      if (colorRow) colorRow.classList.toggle("hidden", !st.active);
+      if (colorRow) colorRow.classList.toggle("hidden", st.skin !== "custom");
     };
 
-    if (defBtn) {
-      defBtn.addEventListener("click", () => {
-        window.CleanStudioCustomSkin.clear();
-        const metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (metaTheme) metaTheme.setAttribute("content", "#6d28d9");
-        refreshSkinUI();
-      });
-    }
-    if (custBtn) {
-      custBtn.addEventListener("click", () => {
+    if (selectEl) {
+      window.CleanStudioCustomSkin.populateSelect(selectEl, window.CleanStudioCustomSkin.getState().skin);
+      selectEl.addEventListener("change", (e) => {
+        const chosen = e.target.value;
         const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
-        window.CleanStudioCustomSkin.apply(color);
+        window.CleanStudioCustomSkin.applySkin(chosen, color);
         refreshSkinUI();
       });
     }
     if (colorInput) {
       colorInput.addEventListener("input", (e) => {
-        window.CleanStudioCustomSkin.apply(e.target.value);
+        window.CleanStudioCustomSkin.applySkin("custom", e.target.value);
         refreshSkinUI();
       });
     }
     if (syncBtn) {
-      syncBtn.addEventListener("click", () => {
+      syncBtn.addEventListener("click", async () => {
+        const skin = (selectEl && selectEl.value) || window.CleanStudioCustomSkin.getState().skin;
         const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
-        window.CleanStudioCustomSkin.apply(color);
-        if (window.CleanStudioSync && window.CleanStudioSync.propagateSkin({ active: true, color })) {
-          return;
-        }
-        showToast("Custom skin saved for this device.", 3500);
+        window.CleanStudioCustomSkin.applySkin(skin, color);
+        syncBtn.disabled = true;
+        const res = await window.CleanStudioCustomSkin.applyToAllApps(skin, color);
+        syncBtn.disabled = false;
+        showToast(res.message || "Skin applied to all Clean Studio apps!", 3500);
       });
     }
     window.addEventListener("clean-custom-skin-change", refreshSkinUI);

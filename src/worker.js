@@ -20,9 +20,11 @@ import {
 import {
   authenticateParentForApps,
   claimPairingCode,
+  getDeviceSkin,
   recordStudioActivityAndNotify,
   resolvePairedDevice,
   resolveStudioAccess,
+  saveDeviceSkin,
   submitStudioBugReport,
   unlinkDeviceWithPin,
 } from "./studio-lib.js";
@@ -696,6 +698,7 @@ async function handleStudioPolicy(request, env, ctx) {
     return jsonResponse({ paired: false, revoked: true, linkRequired: true });
   }
   if (paired.deviceId) ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+  const deviceSkin = await getDeviceSkin(env, token);
   return jsonResponse({
     paired: true,
     isParent: Boolean(paired.isParent),
@@ -703,7 +706,22 @@ async function handleStudioPolicy(request, env, ctx) {
     familyName: paired.familyName,
     paused: paired.paused,
     policy: paired.policy,
+    deviceSkin,
   });
+}
+
+async function handleStudioSkin(request, env) {
+  const token = request.headers.get("X-Studio-Device-Token") || "";
+  if (!env.STUDIO_DB || !token) {
+    return jsonResponse({ ok: false, error: "Link this device to Clean Studio first." }, 401);
+  }
+  const paired = await resolveStudioAccess(env, token);
+  if (!paired) {
+    return jsonResponse({ ok: false, revoked: true, error: "Device link expired." }, 401);
+  }
+  const body = await readBoundedJson(request, 2048);
+  const result = await saveDeviceSkin(env, token, body);
+  return jsonResponse(result, result.ok ? 200 : result.status || 400);
 }
 
 async function handleGetConfig(request, env, ctx) {
@@ -736,6 +754,7 @@ async function handleGetConfig(request, env, ctx) {
   }
 
   const activeCount = Object.values(settings.categories).filter(Boolean).length;
+  const deviceSkin = paired ? await getDeviceSkin(env, studioToken) : null;
 
   return jsonResponse({
     geminiConfigured: Boolean(env.GEMINI_API_KEY),
@@ -750,6 +769,7 @@ async function handleGetConfig(request, env, ctx) {
     familyName: paired ? paired.familyName : "",
     paused: paired ? paired.paused : false,
     aiEnabled: paired ? paired.policy.ai.enabled : true,
+    deviceSkin,
     model: getSafeModelName(env),
     agePreset: settings.agePreset,
     dailyMessageLimit: settings.dailyMessageLimit,
@@ -1353,6 +1373,9 @@ export default {
         }
         if (pathname === "/api/studio/policy" && request.method === "GET") {
           return await handleStudioPolicy(request, env, ctx);
+        }
+        if (pathname === "/api/studio/skin" && request.method === "POST") {
+          return await handleStudioSkin(request, env);
         }
         if (pathname === "/api/config" && request.method === "GET") {
           return await handleGetConfig(request, env, ctx);
