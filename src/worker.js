@@ -18,9 +18,11 @@ import {
   sanitizeParentSettings,
 } from "./safety.js";
 import {
+  authenticateParentForApps,
   claimPairingCode,
   recordStudioActivityAndNotify,
   resolvePairedDevice,
+  resolveStudioAccess,
   submitStudioBugReport,
   unlinkDeviceWithPin,
 } from "./studio-lib.js";
@@ -545,18 +547,28 @@ async function handleStudioUnlink(request, env) {
   return jsonResponse({ unlinked: true });
 }
 
+async function handleStudioParentLogin(request, env) {
+  const body = await readBoundedJson(request, 2048);
+  const result = await authenticateParentForApps(env, body.email, body.password);
+  if (!result.ok) {
+    return jsonResponse({ ok: false, error: result.error }, result.status || 401);
+  }
+  return jsonResponse(result);
+}
+
 async function handleStudioPolicy(request, env, ctx) {
   const token = request.headers.get("X-Studio-Device-Token") || "";
   if (!env.STUDIO_DB || !token) {
-    return jsonResponse({ paired: false });
+    return jsonResponse({ paired: false, linkRequired: Boolean(env.STUDIO_DB) });
   }
-  const paired = await resolvePairedDevice(env.STUDIO_DB, token);
+  const paired = await resolveStudioAccess(env, token);
   if (!paired) {
-    return jsonResponse({ paired: false, revoked: true });
+    return jsonResponse({ paired: false, revoked: true, linkRequired: true });
   }
-  ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+  if (paired.deviceId) ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
   return jsonResponse({
     paired: true,
+    isParent: Boolean(paired.isParent),
     childName: paired.childName,
     familyName: paired.familyName,
     paused: paired.paused,
@@ -572,9 +584,9 @@ async function handleGetConfig(request, env, ctx) {
   let paired = null;
   let studioRevoked = false;
   if (studioToken && env.STUDIO_DB) {
-    paired = await resolvePairedDevice(env.STUDIO_DB, studioToken);
+    paired = await resolveStudioAccess(env, studioToken);
     if (paired) {
-      ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
+      if (paired.deviceId) ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
     } else {
       studioRevoked = true;
     }
@@ -584,7 +596,9 @@ async function handleGetConfig(request, env, ctx) {
   let dailyUsed;
   if (paired) {
     settings = buildSettingsFromPaired(paired);
-    dailyUsed = await countTodayChildAiMessages(env, paired.childId, dayStartIso);
+    dailyUsed = paired.isParent
+      ? 0
+      : await countTodayChildAiMessages(env, paired.childId, dayStartIso);
   } else {
     const signedToken = request.headers.get("X-Parent-Settings-Token") || "";
     settings = await loadParentSettings(env, signedToken);
@@ -599,6 +613,8 @@ async function handleGetConfig(request, env, ctx) {
     d1Enabled: Boolean(env.DB),
     studioConnected: Boolean(env.STUDIO_DB),
     paired: Boolean(paired),
+    isParent: Boolean(paired?.isParent),
+    linkRequired: Boolean(env.STUDIO_DB && !paired),
     studioRevoked,
     childName: paired ? paired.childName : "",
     familyName: paired ? paired.familyName : "",
@@ -661,10 +677,25 @@ async function handleChat(request, env, ctx) {
 
   let paired = null;
   if (studioToken && env.STUDIO_DB) {
-    paired = await resolvePairedDevice(env.STUDIO_DB, studioToken);
-    if (paired) {
+    paired = await resolveStudioAccess(env, studioToken);
+    if (paired && paired.deviceId) {
       ctx.waitUntil(touchStudioDeviceLastSeen(env, paired.deviceId));
     }
+  }
+
+  // Enforce Mandatory Link Gate: require a valid child device link OR signed-in parent
+  if (env.STUDIO_DB && !paired) {
+    return jsonResponse(
+      {
+        blocked: true,
+        linkRequired: true,
+        category: "link_required",
+        categoryLabel: "Parent Setup Required",
+        reply:
+          "Parent setup is required before using Clean AI. Enter a 6-digit pairing code from Clean Studio (or sign in as a parent).",
+      },
+      403
+    );
   }
 
   // Enforce Parent Pause or AI Disabled from Clean Studio Parent Portal
@@ -1089,6 +1120,9 @@ export default {
         }
         if (pathname === "/api/studio/pair" && request.method === "POST") {
           return await handleStudioPair(request, env);
+        }
+        if (pathname === "/api/studio/parent-login" && request.method === "POST") {
+          return await handleStudioParentLogin(request, env);
         }
         if (pathname === "/api/studio/unlink" && request.method === "POST") {
           return await handleStudioUnlink(request, env);

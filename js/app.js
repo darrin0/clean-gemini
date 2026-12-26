@@ -753,8 +753,24 @@ export async function refreshAppConfig() {
         showToast("This device was unlinked from Clean Studio by a parent.");
       }
       state.config = { ...state.config, ...data };
-      if (data.paired && studioDev && (data.childName !== studioDev.childName || data.familyName !== studioDev.familyName)) {
-        saveStoredStudioDevice({ ...studioDev, childName: data.childName, familyName: data.familyName });
+      if (data.studioRevoked || data.linkRequired) {
+        if (window.CleanStudioLinkGate && !new URLSearchParams(window.location.search).get("pair")) {
+          window.CleanStudioLinkGate.lock(
+            data.studioRevoked
+              ? "This device was unlinked by a parent. Enter a new 6-digit pairing code (or sign in as a parent) to continue."
+              : ""
+          );
+        }
+      } else if (data.paired) {
+        if (studioDev && (data.childName !== studioDev.childName || data.familyName !== studioDev.familyName || Boolean(data.isParent) !== Boolean(studioDev.isParent))) {
+          saveStoredStudioDevice({
+            ...studioDev,
+            childName: data.childName,
+            familyName: data.familyName,
+            isParent: Boolean(data.isParent),
+          });
+        }
+        if (window.CleanStudioLinkGate) window.CleanStudioLinkGate.unlock();
       }
       if (typeof data.dailyUsed === "number") {
         syncDailyMessageCount(data.dailyUsed);
@@ -819,11 +835,17 @@ async function sendMessage(rawText) {
     const data = await res.json();
 
     if (!res.ok) {
+      if (res.status === 403 && data.linkRequired) {
+        saveStoredStudioDevice(null);
+        if (window.CleanStudioLinkGate) {
+          window.CleanStudioLinkGate.lock(data.reply || "Parent setup required.");
+        }
+      }
       addMessageToUI({
         role: "assistant",
-        text: data.error || "Something went wrong. Please try again.",
+        text: data.reply || data.error || "Something went wrong. Please try again.",
         blocked: true,
-        badgeLabel: "Notice",
+        badgeLabel: data.linkRequired ? "Setup Required" : "Notice",
       });
       return;
     }
@@ -1177,10 +1199,23 @@ function init() {
     if (dev?.token) {
       els.familyLinkPairView?.classList.add("hidden");
       els.familyLinkLinkedView?.classList.remove("hidden");
+      const isParent = Boolean(dev.isParent || (dev.token && dev.token.startsWith("csparent_")));
       if (els.familyLinkedStatusText) {
-        els.familyLinkedStatusText.textContent = `Linked to ${state.config.childName || dev.childName || "Child Profile"} (${state.config.familyName || dev.familyName || "Clean Studio Family"}). Rules, limits, and alerts sync automatically from Clean Studio Parent Portal.`;
+        els.familyLinkedStatusText.textContent = isParent
+          ? `Signed in as Parent: ${state.config.childName || dev.childName || "Parent"} (${state.config.familyName || dev.familyName || "Clean Studio"}). Adult Clean mode is active across Clean AI, Clean Music, and Clean Browser.`
+          : `Linked to ${state.config.childName || dev.childName || "Child Profile"} (${state.config.familyName || dev.familyName || "Clean Studio Family"}). Rules, limits, and alerts sync automatically from Clean Studio Parent Portal.`;
       }
-      if (els.familyUnlinkPinInput) els.familyUnlinkPinInput.value = "";
+      const unlinkBtn = document.getElementById("familyUnlinkSubmitBtn");
+      const pinLabel = document.querySelector('label[for="familyUnlinkPinInput"]');
+      if (els.familyUnlinkPinInput) {
+        els.familyUnlinkPinInput.value = "";
+        els.familyUnlinkPinInput.required = !isParent;
+        els.familyUnlinkPinInput.classList.toggle("hidden", isParent);
+      }
+      if (pinLabel) pinLabel.classList.toggle("hidden", isParent);
+      if (unlinkBtn) {
+        unlinkBtn.textContent = isParent ? "Sign Out Parent Mode (All 3 Apps)" : "Unlink This Device";
+      }
     } else {
       els.familyLinkLinkedView?.classList.add("hidden");
       els.familyLinkPairView?.classList.remove("hidden");
@@ -1288,7 +1323,10 @@ function init() {
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete("pair");
     window.history.replaceState({}, "", cleanUrl.toString());
-    claimCode(pairParam, "Clean AI").catch((err) => showToast(err.message, 6000));
+    claimCode(pairParam, "Clean AI").catch((err) => {
+      showToast(err.message, 6000);
+      if (window.CleanStudioLinkGate) window.CleanStudioLinkGate.lock(err.message);
+    });
   }
 
   updateStatusUI();
