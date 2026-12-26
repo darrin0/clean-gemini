@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/parent-allowlist.css" />
   <link rel="stylesheet" href="/link-gate.css" />
   <script src="/studio-sync.js" data-sync-app="ai"></script>
+  <script src="/custom-skin.js"></script>
   <script src="/link-gate.js" data-gate-app="ai"></script>
   <script src="/js/install-hook.js"></script>
 </head>
@@ -66,6 +67,19 @@
               </div>
             </div>
             <div class="menu-divider" role="separator"></div>
+            <div class="menu-section-label">Skins</div>
+            <div class="menu-skin-controls">
+              <div class="menu-skin-pills">
+                <button type="button" class="menu-skin-btn active" id="aiSkinDefaultBtn">Default</button>
+                <button type="button" class="menu-skin-btn" id="aiSkinCustomBtn">Custom Color</button>
+              </div>
+              <div class="menu-skin-color-row hidden" id="aiSkinColorRow">
+                <label class="menu-skin-label" for="aiSkinColorInput">Color</label>
+                <input type="color" id="aiSkinColorInput" class="menu-skin-color-input" value="#1e3a5f" aria-label="Choose custom background color" />
+                <button type="button" class="menu-skin-sync-btn" id="aiSkinSyncBtn">All Apps</button>
+              </div>
+            </div>
+            <div class="menu-divider" role="separator"></div>
             <div class="menu-section-label">Clean Studio Apps</div>
             <div class="menu-suite-links">
               <a class="suite-link-item" href="https://clean-studio.tvstandselect.workers.dev" role="menuitem">
@@ -79,6 +93,10 @@
               <a class="suite-link-item" href="https://clean-browser.tvstandselect.workers.dev" role="menuitem">
                 <img class="brand-logo suite-mini-logo" src="/icons/logo-browser.png" alt="" aria-hidden="true" width="30" height="30" />
                 <span>Clean Browser</span>
+              </a>
+              <a class="suite-link-item" href="https://clean-code.tvstandselect.workers.dev" role="menuitem">
+                <img class="brand-logo suite-mini-logo" src="/icons/logo-code.png" alt="" aria-hidden="true" width="30" height="30" />
+                <span>Clean Code</span>
               </a>
             </div>
             <div class="menu-divider" role="separator"></div>
@@ -181,6 +199,14 @@
           maxlength="1200"
           placeholder="Ask Clean AI..."
         ></textarea>
+        <button
+          type="button"
+          class="btn btn-secondary voice-btn"
+          id="voiceBtn"
+          aria-label="Voice input"
+          aria-pressed="false"
+          title="Speak a question or voice command"
+        >Mic</button>
         <button type="submit" class="btn btn-primary send-btn" id="sendBtn">Send</button>
       </form>
       <div class="composer-meta hidden" id="composerMeta">
@@ -404,7 +430,7 @@
   </div>
 
   <script src="/parent-allowlist.js" data-allowlist-app="ai"></script>
-  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v28"></script>
+  <script src="/bug-report.js" data-bug-app="ai" data-bug-version="clean-ai-v29"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

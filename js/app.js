@@ -72,6 +72,7 @@ const els = {
   attachmentsStrip: document.getElementById("attachmentsStrip"),
   fileInput: document.getElementById("fileInput"),
   attachBtn: document.getElementById("attachBtn"),
+  voiceBtn: document.getElementById("voiceBtn"),
   chatForm: document.getElementById("chatForm"),
   promptInput: document.getElementById("promptInput"),
   sendBtn: document.getElementById("sendBtn"),
@@ -869,7 +870,9 @@ function updateStatusUI({ justIncremented = false } = {}) {
   els.promptInput.disabled = shouldLockComposer;
   els.sendBtn.disabled = state.sending || shouldLockComposer;
   if (els.attachBtn) els.attachBtn.disabled = state.sending || shouldLockComposer;
+  if (els.voiceBtn) els.voiceBtn.disabled = state.sending || shouldLockComposer;
   if (els.fileInput) els.fileInput.disabled = state.sending || shouldLockComposer;
+  if (shouldLockComposer && typeof stopActiveVoiceInput === "function") stopActiveVoiceInput();
 
   els.noticeBanner.classList.remove("is-limit-out");
 
@@ -995,9 +998,11 @@ async function sendMessage(rawText) {
   }));
 
   closeAppMenu();
+  if (typeof stopActiveVoiceInput === "function") stopActiveVoiceInput();
   state.sending = true;
   els.sendBtn.disabled = true;
   if (els.attachBtn) els.attachBtn.disabled = true;
+  if (els.voiceBtn) els.voiceBtn.disabled = true;
   els.promptInput.value = "";
   clearPendingFiles();
   resetTextareaSize();
@@ -1554,16 +1559,73 @@ function init() {
     });
   }
 
-  // Show confirmation toast after cross-app pairing/unlinking relay returns
+  // Show confirmation toast after cross-app pairing/unlinking/skin relay returns
   if (window.CleanStudioSync && typeof window.CleanStudioSync.consumeSyncResultFlags === "function") {
     const syncFlags = window.CleanStudioSync.consumeSyncResultFlags();
     if (syncFlags.pairedAll) {
       const dev = getStoredStudioDevice();
-      showToast(`Paired ${dev?.childName || "this device"} across Clean AI, Clean Music & Clean Browser!`, 5500);
+      showToast(`Paired ${dev?.childName || "this device"} across Clean Studio apps!`, 5500);
     } else if (syncFlags.unlinkedAll) {
       showToast("Device unlinked across all Clean Studio apps.", 5000);
+    } else if (syncFlags.skinSynced) {
+      showToast("Custom skin color applied across Clean Studio apps!", 4500);
     }
   }
+
+  // Skins menu (Default vs 1-color Custom Skin with cross-app sync)
+  (function initAiSkins() {
+    if (!window.CleanStudioCustomSkin) return;
+    const defBtn = document.getElementById("aiSkinDefaultBtn");
+    const custBtn = document.getElementById("aiSkinCustomBtn");
+    const colorRow = document.getElementById("aiSkinColorRow");
+    const colorInput = document.getElementById("aiSkinColorInput");
+    const syncBtn = document.getElementById("aiSkinSyncBtn");
+
+    const refreshSkinUI = () => {
+      const st = window.CleanStudioCustomSkin.getState();
+      if (colorInput && st.color) colorInput.value = st.color;
+      if (defBtn) defBtn.classList.toggle("active", !st.active);
+      if (custBtn) custBtn.classList.toggle("active", st.active);
+      if (colorRow) colorRow.classList.toggle("hidden", !st.active);
+    };
+
+    if (defBtn) {
+      defBtn.addEventListener("click", () => {
+        window.CleanStudioCustomSkin.clear();
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute("content", "#6d28d9");
+        refreshSkinUI();
+      });
+    }
+    if (custBtn) {
+      custBtn.addEventListener("click", () => {
+        const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
+        window.CleanStudioCustomSkin.apply(color);
+        refreshSkinUI();
+      });
+    }
+    if (colorInput) {
+      colorInput.addEventListener("input", (e) => {
+        window.CleanStudioCustomSkin.apply(e.target.value);
+        refreshSkinUI();
+      });
+    }
+    if (syncBtn) {
+      syncBtn.addEventListener("click", () => {
+        const color = (colorInput && colorInput.value) || window.CleanStudioCustomSkin.getState().color;
+        window.CleanStudioCustomSkin.apply(color);
+        if (window.CleanStudioSync && window.CleanStudioSync.propagateSkin({ active: true, color })) {
+          return;
+        }
+        showToast("Custom skin saved for this device.", 3500);
+      });
+    }
+    window.addEventListener("clean-custom-skin-change", refreshSkinUI);
+    refreshSkinUI();
+  })();
+
+  // Gemini-style Voice Command / Dictation (Web Speech API with MediaRecorder audio fallback)
+  initVoiceCommandInput();
 
   // Handle ?pair=123456 direct link from Parent Portal
   const pairParam = new URLSearchParams(window.location.search).get("pair");
@@ -1580,6 +1642,193 @@ function init() {
   updateStatusUI();
   refreshAppConfig();
   setInterval(refreshAppConfig, 60000);
+}
+
+// ============================================================================
+// Voice Command & Dictation Input (Web Speech API + MediaRecorder Fallback)
+// ============================================================================
+
+let voiceState = {
+  active: false,
+  recognition: null,
+  recorder: null,
+  stream: null,
+  timer: null,
+  baseText: "",
+};
+
+function setVoiceButtonUI(listening, label) {
+  if (!els.voiceBtn) return;
+  els.voiceBtn.classList.toggle("is-listening", Boolean(listening));
+  els.voiceBtn.setAttribute("aria-pressed", String(Boolean(listening)));
+  els.voiceBtn.textContent = label || (listening ? "Stop" : "Mic");
+}
+
+function stopActiveVoiceInput() {
+  clearTimeout(voiceState.timer);
+  voiceState.timer = null;
+  if (voiceState.recognition) {
+    try { voiceState.recognition.stop(); } catch {}
+    voiceState.recognition = null;
+  }
+  if (voiceState.recorder && voiceState.recorder.state !== "inactive") {
+    try { voiceState.recorder.stop(); } catch {}
+  }
+  if (voiceState.stream) {
+    try { voiceState.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    voiceState.stream = null;
+  }
+  voiceState.active = false;
+  setVoiceButtonUI(false, "Mic");
+}
+
+function initVoiceCommandInput() {
+  if (!els.voiceBtn) return;
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const hasRecorder = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function" && typeof window.MediaRecorder === "function");
+
+  if (!SpeechRec && !hasRecorder) {
+    els.voiceBtn.classList.add("hidden");
+    return;
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && voiceState.active) stopActiveVoiceInput();
+  });
+
+  els.voiceBtn.addEventListener("click", async () => {
+    if (els.promptInput.disabled || state.sending) return;
+    if (voiceState.active) {
+      stopActiveVoiceInput();
+      return;
+    }
+
+    if (SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        rec.lang = navigator.language || "en-US";
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+
+        voiceState.active = true;
+        voiceState.recognition = rec;
+        voiceState.baseText = els.promptInput.value.trim();
+        let finalChunk = "";
+        setVoiceButtonUI(true, "Stop");
+        showToast("Listening... speak your question or command.", 2800);
+
+        rec.onresult = (event) => {
+          let interim = "";
+          let finals = "";
+          for (let i = 0; i < event.results.length; i++) {
+            const tr = event.results[i][0]?.transcript || "";
+            if (event.results[i].isFinal) finals += tr + " ";
+            else interim += tr;
+          }
+          finalChunk = finals.trim();
+          const combined = [voiceState.baseText, (finals + interim).trim()].filter(Boolean).join(" ").slice(0, 1200);
+          els.promptInput.value = combined;
+          autoResizeTextarea();
+          updateCharCount();
+        };
+
+        rec.onerror = (event) => {
+          const code = event && event.error ? event.error : "error";
+          if (code === "not-allowed" || code === "service-not-allowed") {
+            showToast("Microphone permission was denied. Allow mic access in your browser settings.", 5000);
+          } else if (code === "no-speech") {
+            showToast("Didn't hear anything — tap Mic and try again.", 3200);
+          } else if (code !== "aborted") {
+            showToast("Voice input couldn't start right now. Try typing or attaching audio.", 4000);
+          }
+          stopActiveVoiceInput();
+        };
+
+        rec.onend = () => {
+          const spoken = finalChunk.trim();
+          const lower = spoken.toLowerCase();
+          voiceState.recognition = null;
+          voiceState.active = false;
+          setVoiceButtonUI(false, "Mic");
+
+          // Built-in quick voice commands when spoken on an empty prompt
+          if (!voiceState.baseText && /^(new chat|start new chat)$/.test(lower)) {
+            els.promptInput.value = "";
+            autoResizeTextarea();
+            updateCharCount();
+            if (els.newChatBtn) els.newChatBtn.click();
+            showToast("Started a new chat!", 2500);
+            return;
+          }
+          if (!voiceState.baseText && /^(clear|clear text)$/.test(lower)) {
+            els.promptInput.value = "";
+            autoResizeTextarea();
+            updateCharCount();
+            return;
+          }
+          if (els.promptInput.value.trim()) {
+            els.promptInput.focus();
+          }
+        };
+
+        rec.start();
+        return;
+      } catch {
+        stopActiveVoiceInput();
+      }
+    }
+
+    // Graceful fallback: record up to 12s voice clip and attach directly for Clean AI to listen to
+    if (!hasRecorder) {
+      showToast("Voice input is not supported in this browser.", 4000);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const chunks = [];
+      voiceState.active = true;
+      voiceState.stream = stream;
+      voiceState.recorder = recorder;
+      setVoiceButtonUI(true, "Stop");
+      showToast("Recording voice clip (up to 12s)... tap Stop when done.", 3500);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const finalType = recorder.mimeType || mimeType || "audio/webm";
+        const ext = finalType.includes("mp4") ? "m4a" : "webm";
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: finalType });
+          const file = new File([blob], `voice-clip.${ext}`, { type: finalType });
+          addPendingFiles([file]);
+          if (!els.promptInput.value.trim()) {
+            els.promptInput.value = "Listen to my voice recording and help me with what I asked or sang.";
+            autoResizeTextarea();
+            updateCharCount();
+          }
+          showToast("Voice clip attached — tap Send!", 3500);
+        }
+        stopActiveVoiceInput();
+      };
+
+      recorder.start();
+      voiceState.timer = setTimeout(() => {
+        if (voiceState.active) stopActiveVoiceInput();
+      }, 12000);
+    } catch {
+      showToast("Could not access microphone. Check browser permissions.", 4500);
+      stopActiveVoiceInput();
+    }
+  });
 }
 
 init();

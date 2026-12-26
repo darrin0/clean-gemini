@@ -125,6 +125,7 @@ const ALLOWED_PWA_ICON_PATHS = new Set([
   "/icons/logo-ai.png",
   "/icons/logo-music.png",
   "/icons/logo-browser.png",
+  "/icons/logo-code.png",
 ]);
 const BLOCKED_MEDIA_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|tiff?|heic|mp4|webm|mov|m4v|mp3|wav|ogg|pdf)$/i;
 
@@ -144,7 +145,7 @@ function applySecurityHeaders(headers) {
   headers.set("Referrer-Policy", "no-referrer");
   headers.set(
     "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=(), display-capture=(), picture-in-picture=()"
+    "camera=(), microphone=(self), geolocation=(), display-capture=(), picture-in-picture=()"
   );
   return headers;
 }
