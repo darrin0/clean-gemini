@@ -1349,18 +1349,18 @@ async function handleInternalCodeAssist(request, env) {
 
   let body = {};
   try {
-    body = await readBoundedJson(request, 98304);
+    body = await readBoundedJson(request, 163840);
   } catch {
     return jsonResponse({ ok: false, error: "Invalid code-assist request payload." }, 400);
   }
 
-  const systemText = String(body.systemInstruction || "").trim().slice(0, 14000);
+  const systemText = String(body.systemInstruction || "").trim().slice(0, 18000);
   const rawContents = Array.isArray(body.contents) ? body.contents.slice(-10) : [];
   const contents = [];
   for (const turn of rawContents) {
     if (!turn || typeof turn !== "object") continue;
     const role = turn.role === "model" ? "model" : "user";
-    const text = typeof turn.text === "string" ? turn.text.slice(0, 24000) : "";
+    const text = typeof turn.text === "string" ? turn.text.slice(0, 40000) : "";
     if (text.trim()) {
       contents.push({ role, parts: [{ text }] });
     }
@@ -1377,25 +1377,42 @@ async function handleInternalCodeAssist(request, env) {
   const generationConfig = {
     responseModalities: ["TEXT"],
     temperature: Math.max(0.1, Math.min(0.8, Number(body.temperature) || 0.45)),
-    maxOutputTokens: Math.max(512, Math.min(4096, Number(body.maxOutputTokens) || 3200)),
+    maxOutputTokens: Math.max(512, Math.min(12000, Number(body.maxOutputTokens) || 8192)),
   };
   if (body.responseMimeType === "application/json") {
     generationConfig.responseMimeType = "application/json";
+    if (body.responseSchema && typeof body.responseSchema === "object") {
+      generationConfig.responseSchema = body.responseSchema;
+    }
   }
 
-  const upstream = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": env.GEMINI_API_KEY,
-    },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemText }] },
-      contents,
-      safetySettings: GEMINI_SAFETY_SETTINGS,
-      generationConfig,
-    }),
-  });
+  const doUpstreamCall = async (cfg) =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemText }] },
+        contents,
+        safetySettings: GEMINI_SAFETY_SETTINGS,
+        generationConfig: cfg,
+      }),
+    });
+
+  let upstream = await doUpstreamCall(generationConfig);
+
+  // If Gemini rejects responseSchema with 400, immediately retry with plain JSON mime type
+  if (upstream.status === 400 && generationConfig.responseSchema) {
+    const fallbackCfg = { ...generationConfig };
+    delete fallbackCfg.responseSchema;
+    upstream = await doUpstreamCall(fallbackCfg);
+  } else if ([500, 502, 503, 504].includes(upstream.status)) {
+    // Transient Gemini upstream error: wait briefly and retry once automatically
+    await new Promise((r) => setTimeout(r, 450));
+    upstream = await doUpstreamCall(generationConfig);
+  }
 
   if (!upstream.ok) {
     const errText = await upstream.text();
@@ -1442,12 +1459,17 @@ async function handleInternalCodeAssist(request, env) {
 
   const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
   const text = parts
-    .filter((p) => p && typeof p.text === "string")
+    .filter((p) => p && !p.thought && typeof p.text === "string")
     .map((p) => p.text)
     .join("\n")
     .trim();
 
-  return jsonResponse({ ok: true, geminiBlocked: false, text });
+  return jsonResponse({
+    ok: true,
+    geminiBlocked: false,
+    finishReason: candidate.finishReason || "",
+    text,
+  });
 }
 
 // ============================================================================
