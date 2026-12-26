@@ -1328,6 +1328,128 @@ async function handleDeleteParentLogs(request, env) {
   return jsonResponse({ cleared: true, d1Enabled: Boolean(env.DB) });
 }
 
+async function handleInternalCodeAssist(request, env) {
+  if (!env.GEMINI_API_KEY) {
+    return jsonResponse(
+      { ok: false, error: "AI Builder is not connected to GEMINI_API_KEY yet." },
+      503
+    );
+  }
+
+  const studioToken = request.headers.get("X-Studio-Device-Token") || "";
+  if (env.STUDIO_DB) {
+    if (!studioToken) {
+      return jsonResponse({ ok: false, linkRequired: true, error: "Link this device to Clean Studio first." }, 403);
+    }
+    const paired = await resolveStudioAccess(env, studioToken);
+    if (!paired) {
+      return jsonResponse({ ok: false, linkRequired: true, error: "Device link expired or unlinked." }, 403);
+    }
+  }
+
+  let body = {};
+  try {
+    body = await readBoundedJson(request, 98304);
+  } catch {
+    return jsonResponse({ ok: false, error: "Invalid code-assist request payload." }, 400);
+  }
+
+  const systemText = String(body.systemInstruction || "").trim().slice(0, 14000);
+  const rawContents = Array.isArray(body.contents) ? body.contents.slice(-10) : [];
+  const contents = [];
+  for (const turn of rawContents) {
+    if (!turn || typeof turn !== "object") continue;
+    const role = turn.role === "model" ? "model" : "user";
+    const text = typeof turn.text === "string" ? turn.text.slice(0, 24000) : "";
+    if (text.trim()) {
+      contents.push({ role, parts: [{ text }] });
+    }
+  }
+  if (!systemText || contents.length === 0) {
+    return jsonResponse({ ok: false, error: "Missing prompt content." }, 400);
+  }
+
+  const model = getSafeModelName(env);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const generationConfig = {
+    responseModalities: ["TEXT"],
+    temperature: Math.max(0.1, Math.min(0.8, Number(body.temperature) || 0.45)),
+    maxOutputTokens: Math.max(512, Math.min(4096, Number(body.maxOutputTokens) || 3200)),
+  };
+  if (body.responseMimeType === "application/json") {
+    generationConfig.responseMimeType = "application/json";
+  }
+
+  const upstream = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": env.GEMINI_API_KEY,
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents,
+      safetySettings: GEMINI_SAFETY_SETTINGS,
+      generationConfig,
+    }),
+  });
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    console.error(
+      JSON.stringify({
+        message: "gemini code-assist api error",
+        status: upstream.status,
+        detail: errText.slice(0, 400),
+      })
+    );
+    return jsonResponse(
+      { ok: false, error: "AI Builder could not answer right now. Please try again in a moment." },
+      upstream.status === 429 ? 429 : 502
+    );
+  }
+
+  const data = await upstream.json();
+  if (data?.promptFeedback?.blockReason) {
+    return jsonResponse({
+      ok: true,
+      geminiBlocked: true,
+      blockReason: `Gemini prompt block: ${data.promptFeedback.blockReason}`,
+      text: "",
+    });
+  }
+
+  const candidate = Array.isArray(data?.candidates) ? data.candidates[0] : null;
+  if (!candidate) {
+    return jsonResponse({
+      ok: true,
+      geminiBlocked: true,
+      blockReason: "Gemini returned no safe candidate",
+      text: "",
+    });
+  }
+  if (candidate.finishReason && GEMINI_BLOCKED_FINISH_REASONS.has(candidate.finishReason)) {
+    return jsonResponse({
+      ok: true,
+      geminiBlocked: true,
+      blockReason: `Gemini finishReason: ${candidate.finishReason}`,
+      text: "",
+    });
+  }
+
+  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+  const text = parts
+    .filter((p) => p && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("\n")
+    .trim();
+
+  return jsonResponse({ ok: true, geminiBlocked: false, text });
+}
+
 // ============================================================================
 // Main Worker Entrypoint
 // ============================================================================
@@ -1384,6 +1506,9 @@ export default {
         }
         if (pathname === "/api/chat" && request.method === "POST") {
           return await handleChat(request, env, ctx);
+        }
+        if (pathname === "/api/internal/code-assist" && request.method === "POST") {
+          return await handleInternalCodeAssist(request, env);
         }
         if (pathname === "/api/parent/login" && request.method === "POST") {
           return await handleParentLogin(request, env);
